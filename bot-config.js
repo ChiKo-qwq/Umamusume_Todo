@@ -1,5 +1,6 @@
 const fs = require('node:fs');
 const path = require('node:path');
+const { MAX_TEXT_BYTES, SHOP_REPLY_PREFIX } = require('./bot-constants');
 
 const DEFAULT_CONFIG_FILE = path.join(__dirname, 'config', 'qq-bot.json');
 const MAX_CONFIG_BYTES = 256 * 1024;
@@ -48,6 +49,10 @@ function validateConfig(value) {
   if (url.protocol !== 'https:' || !url.hostname || url.username || url.password || /\s/u.test(source)) {
     throw invalid('店铺链接必须是无用户名和密码的 HTTPS 地址');
   }
+  const shopUrl = url.toString();
+  if (Buffer.byteLength(SHOP_REPLY_PREFIX + shopUrl, 'utf8') > MAX_TEXT_BYTES) {
+    throw invalid(`店铺链接过长，机器人完整回复不能超过 ${MAX_TEXT_BYTES} 字节，请使用更短的链接`);
+  }
   if (!Array.isArray(value.events) || value.events.length > MAX_EVENTS) {
     throw invalid(`events 必须是数组，且最多包含 ${MAX_EVENTS} 条记录`);
   }
@@ -68,7 +73,7 @@ function validateConfig(value) {
     }
     return { name, startDate: event.startDate, endDate, booth, confirmed: event.confirmed ?? true };
   });
-  return { shopUrl: url.toString(), events };
+  return { shopUrl, events };
 }
 
 // 每次查询重新读取配置；错误会明确上报，不把损坏的数据当成空计划。
@@ -89,4 +94,4 @@ function loadBotConfig(file = DEFAULT_CONFIG_FILE) {
   return validateConfig(value);
 }
 
-module.exports = { loadBotConfig };
+module.exports = { loadBotConfig, validateBotConfig: validateConfig };

@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "test:inventory": "node --test tests/inventory.test.js",
-    "test:qq": "node --test tests/bot-commands.test.js tests/bot-images.test.js tests/bot-integration.test.js tests/qq-bot.test.js",
+    "test:qq": "node --test tests/bot-commands.test.js tests/bot-settings.test.js tests/bot-admin.test.js tests/bot-images.test.js tests/bot-integration.test.js tests/qq-bot.test.js",
     "qq:preview": "node scripts/qq-preview.js"
   },
   "engines": {

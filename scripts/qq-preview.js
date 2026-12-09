@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createCommandHandler } = require('../bot-commands');
 const { loadBotConfig } = require('../bot-config');
+const { readBotSettings } = require('../bot-settings');
 const { renderPngAsync } = require('../bot-images');
 
 function createLocalHandler(root = path.resolve(__dirname, '..')) {
@@ -26,7 +27,9 @@ function createLocalHandler(root = path.resolve(__dirname, '..')) {
       }
       return characters.map((item) => ({ ...item, status: Object.hasOwn(statuses, item.id) ? statuses[item.id] : 'none' }));
     },
-    getConfig: () => loadBotConfig(process.env.QQ_BOT_CONFIG || path.join(root, 'config/qq-bot.json')),
+    getConfig: () => readBotSettings(path.join(root, 'data', 'bot-settings.json'), {
+      getInitialConfig: () => loadBotConfig(process.env.QQ_BOT_CONFIG || path.join(root, 'config/qq-bot.json')),
+    }),
     renderImage: (svg) => renderPngAsync(svg, {
       ...(process.env.QQ_BOT_FONT_PATH ? { fontFiles: [process.env.QQ_BOT_FONT_PATH] } : {}),
     }),

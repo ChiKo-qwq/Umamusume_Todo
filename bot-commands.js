@@ -1,3 +1,5 @@
+const { SHOP_REPLY_PREFIX } = require('./bot-constants');
+
 function createCommandHandler({ getItems, getConfig, now = () => new Date(), renderImage } = {}) {
   if (typeof getItems !== 'function' || typeof getConfig !== 'function' || typeof now !== 'function' ||
       (renderImage !== undefined && typeof renderImage !== 'function')) {
@@ -10,7 +12,7 @@ function createCommandHandler({ getItems, getConfig, now = () => new Date(), ren
     if (!['/御守角色', '/出摊计划', '/淘宝店铺'].includes(command)) return null;
 
     if (command === '/淘宝店铺') {
-      return { type: 'text', content: 'URA守札社 淘宝店铺\n' + getConfig().shopUrl };
+      return { type: 'text', content: SHOP_REPLY_PREFIX + getConfig().shopUrl };
     }
 
     // 字体与图片模块仅在图片指令中加载，店铺查询不依赖图片渲染。

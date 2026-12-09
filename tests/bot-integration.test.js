@@ -14,8 +14,7 @@ const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
 const appId = '123456789';
 const appSecret = 'integration-only-not-a-real-secret';
 
-// 同步长图渲染会超过 HTTP keep-alive 的空闲时限；测试请求不用连接池，
-// 避免渲染阻塞当前进程后复用尚未来得及处理关闭事件的旧连接。
+// 场景包含长图生成；请求不复用空闲连接，避免测试受 keep-alive 时限影响。
 function request(url, options = {}) {
   return fetch(url, { ...options, headers: { Connection: 'close', ...options.headers } });
 }
@@ -39,13 +38,13 @@ function assertPng(result, minimumHeight) {
   assert.ok(result.buffer.readUInt32BE(20) >= minimumHeight);
 }
 
-test('真实后端保留清单、密码权限；已保存制作状态进入角色图，出摊空图和店铺指令可用', async (t) => {
+test('真实后端提供后台登录页并保留角色权限；已保存状态进入角色图，出摊和店铺指令可用', async (t) => {
   const server = await backend(t, { appId, appSecret });
   const home = await (await request(server.url + '/')).text();
-  assert.match(home, /Shared Checklist/);
-  assert.match(home, /id="list"/);
-  assert.match(home, /inventory\.html/);
-  assert.doesNotMatch(home, /landing\.css|关于社团|把热爱，|data-content-title/);
+  assert.match(home, /机器人管理/);
+  assert.match(home, /<input\b[^>]*\btype=["']password["']/);
+  assert.match(home, /admin\.js/);
+  assert.doesNotMatch(home, /Shared Checklist|landing\.css|data-content-title/);
 
   const originalItems = await (await request(server.url + '/api/items')).json();
   assert.ok(originalItems.items.length > 100);

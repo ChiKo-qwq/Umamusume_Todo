@@ -1,0 +1,542 @@
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const names = { characters: '角色管理', events: '出摊计划', shop: '店铺设置' };
+  const statuses = { none: '未制作', doing: '制作中', done: '已制作' };
+  const state = {
+    password: '', unlocked: false, session: 0, view: 'characters', loginBusy: false,
+    items: [], version: -1, itemsLoaded: false, signature: '', filter: 'all', search: '',
+    pending: new Map(), failures: new Map(), writeEpoch: 0, polling: false,
+    baseline: null, draft: null, settingsError: false, loadingSettings: false,
+    saving: false, conflict: false, editor: null, pausedEditor: null, toastTimer: null,
+  };
+  const collator = new Intl.Collator('zh-Hans-CN-u-co-pinyin');
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  function node(tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== undefined) element.textContent = text;
+    return element;
+  }
+  function draftContent(value) {
+    return value ? JSON.stringify({ shopUrl: value.shopUrl, events: value.events }) : '';
+  }
+  function dirty() { return draftContent(state.draft) !== draftContent(state.baseline); }
+  function notice(text) {
+    $('global-notice-text').textContent = text;
+    $('global-notice').hidden = !text;
+  }
+  function toast(text) {
+    clearTimeout(state.toastTimer);
+    $('toast').textContent = text;
+    $('toast').hidden = false;
+    state.toastTimer = setTimeout(() => { $('toast').hidden = true; }, 4500);
+  }
+  async function request(url, { method = 'GET', body, password = state.password } = {}) {
+    const headers = {};
+    if (password) headers['X-Password'] = password;
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    let response;
+    try {
+      response = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', credentials: 'same-origin' });
+    } catch {
+      throw Object.assign(new Error('连接失败，请检查网络后重试。'), { status: 0 });
+    }
+    let data;
+    try { data = await response.json(); } catch { data = null; }
+    if (!response.ok) {
+      const messages = {
+        400: '提交内容未通过检查，请确认活动名称、日期和店铺链接。',
+        401: '管理密码已失效，请重新登录。',
+        409: '服务器已有更新，草稿已保留。请重新载入最新配置后再编辑。',
+        413: '配置内容过大，请减少出摊计划或缩短文字后重试。',
+        503: '服务器暂时无法读取或保存配置，请稍后重试。',
+      };
+      const safeValidation = response.status === 400 && typeof data?.error === 'string' && data.error.startsWith('QQ 机器人配置无效：') ? data.error.slice('QQ 机器人配置无效：'.length) : '';
+      throw Object.assign(new Error(safeValidation || messages[response.status] || '服务器暂时无法完成请求，请稍后重试。'), { status: response.status });
+    }
+    if (!data || typeof data !== 'object') throw new Error('服务器返回内容异常，请稍后重试。');
+    return data;
+  }
+  function returnToLogin(message, reset = false) {
+    state.unlocked = false;
+    state.password = '';
+    state.session += 1;
+    state.pending.clear();
+    state.polling = false;
+    state.loadingSettings = false;
+    state.saving = false;
+    if (!reset && state.editor) state.pausedEditor = { ...state.editor, fields: editorValue() };
+    if ($('event-dialog').open) $('event-dialog').close();
+    state.editor = null;
+    if (reset) {
+      state.baseline = null;
+      state.draft = null;
+      state.items = [];
+      state.version = -1;
+      state.signature = '';
+      state.itemsLoaded = false;
+      state.conflict = false;
+      state.failures.clear();
+      state.pausedEditor = null;
+    }
+    $('admin-screen').hidden = true;
+    $('login-screen').hidden = false;
+    $('login-password').value = '';
+    $('login-error').textContent = message || '';
+    $('login-error').hidden = !message;
+    $('login-password').focus();
+  }
+  function authFailure(error) {
+    if (error.status !== 401) return false;
+    returnToLogin('管理密码已失效，请重新登录。未发布的设置草稿会保留。');
+    return true;
+  }
+  function setView(view) {
+    if (!names[view]) return;
+    state.view = view;
+    for (const name of Object.keys(names)) $('view-' + name).hidden = name !== view;
+    document.querySelectorAll('.nav-item').forEach((button) => {
+      const active = button.dataset.view === view;
+      button.classList.toggle('active', active);
+      if (active) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+    $('current-view-name').textContent = names[view];
+    renderSavebar();
+  }
+  function itemName(item) { return item.chineseSimplified || item.chineseTraditional || item.japanese || item.english || '未命名角色'; }
+  function renderCharacters() {
+    const counts = { none: 0, doing: 0, done: 0 };
+    state.items.forEach((item) => { counts[item.status in statuses ? item.status : 'none'] += 1; });
+    $('stat-total').textContent = state.itemsLoaded ? state.items.length : '—';
+    Object.keys(counts).forEach((key) => { $('stat-' + key).textContent = state.itemsLoaded ? counts[key] : '—'; });
+    $('nav-character-count').textContent = state.itemsLoaded ? state.items.length : '—';
+    const query = state.search.trim().toLocaleLowerCase();
+    const items = state.items.filter((item) => (state.filter === 'all' || item.status === state.filter) && (!query || [item.chineseSimplified, item.chineseTraditional, item.japanese, item.english].some((value) => String(value || '').toLocaleLowerCase().includes(query))))
+      .sort((a, b) => collator.compare(itemName(a), itemName(b)));
+    const fragment = document.createDocumentFragment();
+    for (const item of items) {
+      const row = node('li', 'character-row');
+      const name = node('div', 'character-name');
+      name.append(node('strong', '', itemName(item)), node('small', '', item.english || ''));
+      const aliases = node('div', 'character-aliases');
+      aliases.append(node('span', '', item.japanese || '—'), node('span', '', item.chineseTraditional || '—'));
+      const control = node('div', 'role-control');
+      const pending = state.pending.has(item.id);
+      const value = pending ? state.pending.get(item.id) : item.status;
+      const select = node('select', 'role-select ' + (value in statuses ? value : 'none'));
+      select.setAttribute('aria-label', itemName(item) + '的制作状态');
+      Object.entries(statuses).forEach(([key, label]) => {
+        const option = node('option', '', label);
+        option.value = key;
+        select.append(option);
+      });
+      select.value = value in statuses ? value : 'none';
+      select.disabled = pending;
+      select.addEventListener('change', () => saveRole(item.id, select.value));
+      control.append(select);
+      if (pending) control.append(node('span', 'role-save-state', '正在保存…'));
+      else if (state.failures.has(item.id)) {
+        const error = node('span', 'role-save-state error', '保存失败，已还原');
+        const retry = node('button', 'role-retry', '重试');
+        retry.type = 'button';
+        retry.addEventListener('click', () => saveRole(item.id, state.failures.get(item.id)));
+        error.append(retry);
+        control.append(error);
+      }
+      row.append(name, aliases, control);
+      fragment.append(row);
+    }
+    $('character-list').replaceChildren(fragment);
+    $('visible-character-count').textContent = state.itemsLoaded ? items.length : '—';
+    $('characters-empty').hidden = !state.itemsLoaded || items.length !== 0;
+  }
+  async function loadItems() {
+    if (!state.unlocked || state.polling || state.pending.size) return;
+    const session = state.session;
+    const epoch = state.writeEpoch;
+    state.polling = true;
+    try {
+      const data = await request('/api/items');
+      if (session !== state.session || epoch !== state.writeEpoch || state.pending.size) return;
+      if (!Array.isArray(data.items) || !Number.isSafeInteger(data.version)) throw new Error('角色清单格式异常。');
+      if (data.version < state.version) return;
+      const signature = JSON.stringify(data.items);
+      const changed = signature !== state.signature || !state.itemsLoaded;
+      state.items = data.items;
+      state.version = data.version;
+      state.signature = signature;
+      state.itemsLoaded = true;
+      $('characters-load-error').hidden = true;
+      $('character-sync').textContent = '已同步 · 自动更新';
+      if (changed) renderCharacters();
+    } catch (error) {
+      if (session !== state.session) return;
+      if (authFailure(error)) return;
+      $('character-sync').textContent = '连接中断 · 正在重试';
+      $('characters-load-error').hidden = state.itemsLoaded;
+    } finally {
+      if (session === state.session) state.polling = false;
+    }
+  }
+  async function saveRole(id, status) {
+    const item = state.items.find((entry) => entry.id === id);
+    if (!state.unlocked || !item || state.pending.has(id) || !(status in statuses)) return;
+    if (item.status === status) { state.failures.delete(id); renderCharacters(); return; }
+    const session = state.session;
+    state.writeEpoch += 1;
+    state.pending.set(id, status);
+    state.failures.delete(id);
+    renderCharacters();
+    try {
+      const saved = await request('/api/items/' + encodeURIComponent(id), { method: 'POST', body: { status } });
+      if (session !== state.session) return;
+      if (!(saved.status in statuses) || !Number.isSafeInteger(saved.version)) throw new Error('保存响应异常。');
+      item.status = saved.status;
+      state.version = Math.max(state.version, saved.version);
+      state.signature = JSON.stringify(state.items);
+      $('character-sync').textContent = '已保存 · 自动更新';
+    } catch (error) {
+      if (session !== state.session) return;
+      if (authFailure(error)) return;
+      state.failures.set(id, status);
+      notice('角色状态保存失败，已恢复之前的状态。可在该角色旁重试。');
+    } finally {
+      if (session === state.session) {
+        state.pending.delete(id);
+        state.writeEpoch += 1;
+        renderCharacters();
+      }
+    }
+  }
+  function configSnapshot(data) {
+    if (!Number.isSafeInteger(data.revision) || !Array.isArray(data.events) || typeof data.shopUrl !== 'string') throw new Error('配置格式异常。');
+    return {
+      revision: data.revision,
+      updatedAt: data.updatedAt || null,
+      shopUrl: data.shopUrl,
+      events: data.events.map((event) => ({ id: event.id, name: event.name, startDate: event.startDate, endDate: event.endDate || '', booth: event.booth || '', confirmed: event.confirmed !== false })),
+    };
+  }
+  function updateBotStatus(bot) {
+    const enabled = Boolean(bot && bot.enabled);
+    const configured = Boolean(bot && bot.configured);
+    $('bot-status-text').textContent = !enabled ? '接入配置未启用' : configured ? '接入配置已启用' : '接入配置待配置';
+    $('bot-status-dot').className = 'status-dot' + (enabled ? (configured ? ' enabled' : ' warning') : '');
+  }
+  async function loadSettings({ preserveDraft = false } = {}) {
+    if (!state.unlocked || state.loadingSettings || state.saving) return;
+    const session = state.session;
+    state.loadingSettings = true;
+    renderSettings();
+    try {
+      const data = await request('/api/admin/bot');
+      if (session !== state.session) return;
+      const snapshot = configSnapshot(data);
+      updateBotStatus(data.bot);
+      if (preserveDraft && state.draft && (dirty() || state.pausedEditor)) {
+        if (snapshot.revision !== state.baseline.revision) {
+          state.conflict = true;
+          notice('服务器配置已有更新，你的未发布草稿已保留。重新载入会以服务器版本替换草稿。');
+        } else notice('已重新登录，之前未发布的设置草稿已恢复。');
+      } else {
+        state.baseline = snapshot;
+        state.draft = clone(snapshot);
+        state.conflict = false;
+      }
+      state.settingsError = false;
+      renderSettings();
+    } catch (error) {
+      if (session !== state.session) return;
+      if (authFailure(error)) return;
+      state.settingsError = true;
+      notice(error.message + (state.draft ? ' 当前草稿已保留。' : ' 角色管理仍可使用。'));
+      renderSettings();
+    } finally {
+      if (session === state.session) { state.loadingSettings = false; renderSettings(); }
+    }
+  }
+  function todayInShanghai() {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    const get = (type) => parts.find((part) => part.type === type).value;
+    return get('year') + '-' + get('month') + '-' + get('day');
+  }
+  function dateLabel(date) {
+    const [year, month, day] = date.split('-');
+    return year + '年' + Number(month) + '月' + Number(day) + '日';
+  }
+  function renderEvents() {
+    const events = state.draft ? [...state.draft.events].sort((a, b) => a.startDate.localeCompare(b.startDate) || collator.compare(a.name, b.name)) : [];
+    const today = todayInShanghai();
+    const confirmed = events.filter((event) => event.confirmed).length;
+    $('nav-event-count').textContent = state.draft ? events.length : '—';
+    $('event-summary').textContent = state.draft ? '共 ' + events.length + ' 场计划 · ' + confirmed + ' 场已确认参加' : state.settingsError ? '配置暂时不可用' : '正在加载计划…';
+    const fragment = document.createDocumentFragment();
+    for (const event of events) {
+      const row = node('li', 'event-row');
+      const details = node('div', 'event-details');
+      const line = node('div', 'event-name-line');
+      const ended = (event.endDate || event.startDate) < today;
+      const label = !event.confirmed ? '未确认' : ended ? '已结束' : event.startDate > today ? '未开始' : '进行中';
+      line.append(node('h3', '', event.name), node('span', 'event-status' + (!event.confirmed ? ' unconfirmed' : ended ? ' past' : ''), label));
+      const range = dateLabel(event.startDate) + (event.endDate && event.endDate !== event.startDate ? ' — ' + dateLabel(event.endDate) : '');
+      details.append(line, node('p', '', range), node('p', '', '摊位号：' + (event.booth || '待公布')));
+      const actions = node('div', 'event-actions');
+      const edit = node('button', '', '编辑');
+      edit.type = 'button';
+      edit.disabled = state.saving || state.loadingSettings;
+      edit.setAttribute('aria-label', '编辑' + event.name);
+      edit.addEventListener('click', () => openEditor(event.id));
+      const remove = node('button', 'delete-event', '删除');
+      remove.type = 'button';
+      remove.disabled = state.saving || state.loadingSettings;
+      remove.setAttribute('aria-label', '删除' + event.name);
+      remove.addEventListener('click', () => {
+        if (state.saving || state.loadingSettings || !confirm('删除“' + event.name + '”？保存并发布后才会从机器人回复中移除。')) return;
+        state.draft.events = state.draft.events.filter((entry) => entry.id !== event.id);
+        renderEvents(); renderSavebar();
+        toast('计划已从草稿移除，请保存并发布。');
+      });
+      actions.append(edit, remove);
+      row.append(details, actions);
+      fragment.append(row);
+    }
+    $('event-list').replaceChildren(fragment);
+    $('events-empty').hidden = !state.draft || events.length !== 0;
+    $('events-unavailable').hidden = Boolean(state.draft) || !state.settingsError;
+    const addDisabled = !state.draft || state.saving || state.loadingSettings || events.length >= 200;
+    $('add-event').disabled = addDisabled;
+    $('add-first-event').disabled = addDisabled;
+    $('add-event').title = events.length >= 200 ? '最多可保存 200 场计划' : '';
+  }
+  function validShop(value) {
+    if (!value || value.length > 2048 || /\s/.test(value)) return false;
+    try {
+      const url = new URL(value);
+      return url.protocol === 'https:' && Boolean(url.hostname) && !url.username && !url.password;
+    } catch { return false; }
+  }
+  function shopTooLong(value) {
+    try { return new TextEncoder().encode('URA守札社 淘宝店铺\n' + new URL(value).toString()).length > 1800; }
+    catch { return false; }
+  }
+  function renderShop() {
+    const value = state.draft ? state.draft.shopUrl : '';
+    if ($('shop-url').value !== value) $('shop-url').value = value;
+    $('shop-url').disabled = !state.draft || state.saving || state.loadingSettings;
+    $('shop-preview-url').textContent = value.trim() || '尚未填写店铺链接';
+    const valid = validShop(value.trim());
+    $('open-shop').setAttribute('aria-disabled', String(!valid));
+    if (valid) $('open-shop').href = value.trim();
+    else $('open-shop').removeAttribute('href');
+  }
+  function renderSavebar() {
+    const changed = dirty();
+    $('settings-savebar').hidden = state.view === 'characters';
+    $('settings-savebar').classList.toggle('dirty', changed);
+    $('settings-savebar').classList.toggle('conflict', state.conflict);
+    $('settings-save-state').textContent = state.saving ? '正在发布…' : state.loadingSettings ? '正在载入配置…' : state.conflict ? '服务器已有更新 · 草稿已保留' : changed ? '有未发布的修改' : state.draft ? '当前配置已载入' : '配置暂时不可用';
+    $('settings-save-detail').textContent = state.conflict ? '重新载入会替换当前草稿，请先确认需要保留的内容。' : changed ? '出摊计划与店铺设置会一起发布，下一次查询即生效。' : state.baseline && state.baseline.updatedAt ? '上次发布：' + new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(state.baseline.updatedAt)) + '（北京时间）' : '出摊计划与店铺设置会一起发布。';
+    $('publish-settings').disabled = !state.draft || !changed || state.saving || state.loadingSettings || state.conflict;
+    $('publish-settings').textContent = state.saving ? '正在发布…' : '保存并发布';
+    $('reload-settings').disabled = state.saving || state.loadingSettings;
+    document.querySelectorAll('.reload-settings').forEach((button) => { button.disabled = state.saving || state.loadingSettings; });
+  }
+  function renderSettings() { renderEvents(); renderShop(); renderSavebar(); }
+  function newId() {
+    if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') return globalThis.crypto.randomUUID();
+    if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+      return 'event_' + Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join('');
+    }
+    return 'event_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 14);
+  }
+  function editorValue() {
+    return { name: $('event-name').value, startDate: $('event-start').value, endDate: $('event-end').value, booth: $('event-booth').value, confirmed: $('event-confirmed').checked };
+  }
+  function editorDirty() {
+    return Boolean(state.editor ? state.editor.initial !== JSON.stringify(editorValue()) : state.pausedEditor && state.pausedEditor.initial !== JSON.stringify(state.pausedEditor.fields));
+  }
+  function openEditor(id = null) {
+    if (!state.draft || state.saving || state.loadingSettings) return;
+    if (!id && state.draft.events.length >= 200) { notice('最多可以保存 200 场出摊计划。'); return; }
+    const event = id ? state.draft.events.find((entry) => entry.id === id) : { name: '', startDate: '', endDate: '', booth: '', confirmed: true };
+    if (!event) return;
+    $('event-dialog-title').textContent = id ? '编辑出摊计划' : '新增出摊计划';
+    $('event-name').value = event.name;
+    $('event-start').value = event.startDate;
+    $('event-end').value = event.endDate || '';
+    $('event-end').min = event.startDate || '';
+    $('event-booth').value = event.booth || '';
+    $('event-confirmed').checked = event.confirmed !== false;
+    $('event-form-error').hidden = true;
+    state.editor = { id, initial: JSON.stringify(editorValue()) };
+    $('event-dialog').showModal();
+    $('event-name').focus();
+  }
+  function closeEditor() {
+    if (editorDirty() && !confirm('放弃本次活动编辑？已经加入列表的草稿不会受影响。')) return;
+    $('event-dialog').close(); state.editor = null;
+  }
+  function validDate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.slice(0, 4) === '0000') return false;
+    const date = new Date(value + 'T00:00:00Z');
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  }
+  function saveEditor(event) {
+    event.preventDefault();
+    if (!state.editor || !state.draft || state.saving) return;
+    const form = editorValue();
+    form.name = form.name.trim(); form.booth = form.booth.trim();
+    let error = '';
+    if (!form.name || form.name.length > 200 || /[\u0000-\u001f\u007f]/.test(form.name)) error = '请输入 1–200 字的活动名称，避免换行或控制字符。';
+    else if (!validDate(form.startDate) || (form.endDate && !validDate(form.endDate))) error = '请填写有效的开始日期和结束日期。';
+    else if (form.endDate && form.endDate < form.startDate) error = '结束日期不能早于开始日期。';
+    else if (form.booth.length > 100 || /[\u0000-\u001f\u007f]/.test(form.booth)) error = '摊位号不能超过 100 字，避免换行或控制字符。';
+    if (error) { $('event-form-error').textContent = error; $('event-form-error').hidden = false; return; }
+    const id = state.editor.id || newId();
+    const index = state.draft.events.findIndex((entry) => entry.id === id);
+    const next = { id, ...form };
+    if (index >= 0) state.draft.events[index] = next;
+    else state.draft.events.push(next);
+    state.editor = null;
+    $('event-dialog').close();
+    renderSettings();
+    toast('计划已加入草稿，点击“保存并发布”后生效。');
+  }
+  async function publish() {
+    if (!state.draft || !dirty() || state.saving || state.loadingSettings || state.conflict) return;
+    const shopUrl = state.draft.shopUrl.trim();
+    if (!validShop(shopUrl) || shopTooLong(shopUrl)) {
+      setView('shop');
+      $('shop-url-error').textContent = shopTooLong(shopUrl) ? '店铺链接过长，机器人完整回复不能超过 1800 字节，请使用更短的链接。' : '请填写完整 HTTPS 链接（最多 2048 字），地址中不能包含账号、密码或空白。';
+      $('shop-url-error').hidden = false;
+      $('shop-url').focus();
+      return;
+    }
+    const session = state.session;
+    const payload = { revision: state.baseline.revision, shopUrl, events: clone(state.draft.events) };
+    state.saving = true;
+    renderSettings();
+    try {
+      const data = await request('/api/admin/bot', { method: 'POST', body: payload });
+      if (session !== state.session) return;
+      state.baseline = configSnapshot(data);
+      state.draft = clone(state.baseline);
+      state.conflict = false;
+      state.settingsError = false;
+      updateBotStatus(data.bot);
+      notice('');
+      toast('已保存并发布，下一次机器人查询即生效。');
+    } catch (error) {
+      if (session !== state.session) return;
+      if (authFailure(error)) return;
+      state.conflict = error.status === 409;
+      notice(error.message + (error.status === 409 ? '' : ' 未发布草稿已保留。'));
+    } finally {
+      if (session === state.session) { state.saving = false; renderSettings(); }
+    }
+  }
+  function reloadSettings() {
+    if (state.saving || state.loadingSettings) return;
+    if (dirty() && !confirm('重新载入将放弃尚未发布的出摊计划和店铺修改，使用服务器最新版本。确定继续？')) return;
+    notice('');
+    loadSettings();
+  }
+  async function login(event) {
+    event.preventDefault();
+    if (state.loginBusy) return;
+    const password = $('login-password').value;
+    if (!password) return;
+    state.loginBusy = true;
+    $('login-submit').disabled = true;
+    $('login-submit').textContent = '正在验证…';
+    $('login-error').hidden = true;
+    try {
+      await request('/api/verify', { method: 'POST', body: {}, password });
+      state.password = password;
+      state.unlocked = true;
+      state.session += 1;
+      state.settingsError = false;
+      $('login-password').value = '';
+      $('login-screen').hidden = true;
+      $('admin-screen').hidden = false;
+      notice('');
+      setView(state.view);
+      renderCharacters(); renderSettings();
+      const session = state.session;
+      // 登录按钮只等待密码验证；资料读取不能阻塞退出后的下一次登录。
+      loadItems();
+      loadSettings({ preserveDraft: true }).then(() => {
+        if (session !== state.session || !state.unlocked) return;
+        if (state.pausedEditor && state.draft) {
+          const saved = state.pausedEditor;
+          openEditor(saved.id);
+          if (state.editor) {
+            state.pausedEditor = null;
+            $('event-name').value = saved.fields.name;
+            $('event-start').value = saved.fields.startDate;
+            $('event-end').value = saved.fields.endDate;
+            $('event-end').min = saved.fields.startDate;
+            $('event-booth').value = saved.fields.booth;
+            $('event-confirmed').checked = saved.fields.confirmed;
+            state.editor.initial = saved.initial;
+          }
+        }
+      });
+    } catch (error) {
+      $('login-error').textContent = error.status === 401 ? '密码不正确，请重新输入。' : error.message;
+      $('login-error').hidden = false;
+      $('login-password').focus();
+    } finally {
+      state.loginBusy = false;
+      $('login-submit').disabled = false;
+      $('login-submit').textContent = '登录';
+    }
+  }
+  $('login-form').addEventListener('submit', login);
+  document.querySelectorAll('.nav-item').forEach((button) => button.addEventListener('click', () => setView(button.dataset.view)));
+  $('dismiss-notice').addEventListener('click', () => notice(''));
+  $('role-filters').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-filter]');
+    if (!button) return;
+    state.filter = button.dataset.filter;
+    $('role-filters').querySelectorAll('button').forEach((entry) => {
+      entry.classList.toggle('selected', entry === button);
+      entry.setAttribute('aria-pressed', String(entry === button));
+    });
+    renderCharacters();
+  });
+  $('character-search').addEventListener('input', (event) => { state.search = event.target.value; renderCharacters(); });
+  $('retry-characters').addEventListener('click', () => loadItems());
+  $('add-event').addEventListener('click', () => openEditor());
+  $('add-first-event').addEventListener('click', () => openEditor());
+  $('close-event-dialog').addEventListener('click', closeEditor);
+  $('cancel-event').addEventListener('click', closeEditor);
+  $('event-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeEditor(); });
+  $('event-form').addEventListener('submit', saveEditor);
+  $('event-start').addEventListener('input', () => { $('event-end').min = $('event-start').value; });
+  $('shop-url').addEventListener('input', () => {
+    if (!state.draft || state.saving || state.loadingSettings) return;
+    state.draft.shopUrl = $('shop-url').value;
+    $('shop-url-error').hidden = true;
+    renderShop(); renderSavebar();
+  });
+  $('publish-settings').addEventListener('click', publish);
+  $('reload-settings').addEventListener('click', reloadSettings);
+  document.querySelectorAll('.reload-settings').forEach((button) => button.addEventListener('click', reloadSettings));
+  $('logout').addEventListener('click', () => {
+    if (state.saving || state.pending.size) { notice('正在保存修改，请稍候再退出。'); return; }
+    if ((dirty() || editorDirty()) && !confirm('有尚未发布的修改。退出将放弃这些草稿，确定退出？')) return;
+    returnToLogin('', true);
+  });
+  window.addEventListener('beforeunload', (event) => {
+    if (dirty() || editorDirty() || state.pending.size || state.saving) {
+      event.preventDefault(); event.returnValue = '';
+    }
+  });
+  function refreshVisible() { if (state.unlocked && document.visibilityState !== 'hidden') loadItems(); }
+  setInterval(refreshVisible, 5000);
+  window.addEventListener('focus', refreshVisible);
+  document.addEventListener('visibilitychange', refreshVisible);
+})();

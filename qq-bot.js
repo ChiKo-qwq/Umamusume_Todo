@@ -1,12 +1,12 @@
 const express = require('express');
 const crypto = require('node:crypto');
+const { MAX_TEXT_BYTES } = require('./bot-constants');
 
 const API_BASE = 'https://api.bot.qq.com';
 const PRIVATE_KEY_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
 const SEEN_TTL = 60 * 60 * 1000;
 // 官方二进制直传上限为 5M；3 MiB 的图片连同 base64 和 JSON 仍低于该值。
 const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
-const MAX_TEXT_BYTES = 1800;
 const FAILURE_TEXT = '指令处理暂时失败，请稍后重试或联系管理员。';
 
 function signingKeys(secret) {

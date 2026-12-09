@@ -2,63 +2,84 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>URA守札社</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#ffffff" />
+  <title>机器人管理后台 · URA守札社</title>
   <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="/admin.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <div class="brand">
-        <h1>URA守札社</h1>
-        <p class="subtitle">Umamusume Shared Checklist · 共 <span id="total">145</span> 项</p>
-      </div>
-      <div class="controls">
-        <input id="search" type="search" placeholder="搜索名称 / 日文 / 英文…" autocomplete="off" />
-        <a class="nav-button" href="/inventory.html">查看库存</a>
-        <button id="unlock" type="button">🔒 解锁</button>
-      </div>
-    </div>
-    <div class="progress-track">
-      <div class="progress-bar" id="progress-bar"></div>
-    </div>
-    <div class="container progress-text">
-      <span id="done-count">0</span> 已完成 ·
-      <span id="doing-count">0</span> 制作中 ·
-      共 <span id="total2">145</span>
-    </div>
-  </header>
+  <section id="login-screen" class="login-screen">
+    <div class="login-card">
 
-  <main class="container">
-    <div id="status-filters" class="status-filters" role="group" aria-label="按制作状态筛选">
-      <button type="button" class="filter-btn active" data-filter="all" aria-pressed="true">全部</button>
-      <button type="button" class="filter-btn" data-filter="none" aria-pressed="false">未制作</button>
-      <button type="button" class="filter-btn" data-filter="doing" aria-pressed="false">制作中</button>
-      <button type="button" class="filter-btn" data-filter="done" aria-pressed="false">已完成</button>
+      <h1>登录管理后台</h1>
+      <p class="login-intro">URA守札社 · QQ 机器人</p>
+      <form id="login-form">
+        <label for="login-password">管理密码</label>
+        <input id="login-password" type="password" autocomplete="current-password" placeholder="请输入管理密码" required />
+        <p id="login-error" class="field-error" role="alert" hidden></p>
+        <button id="login-submit" class="button primary" type="submit">登录</button>
+      </form>
+      <p class="login-footnote">使用原清单的管理密码 · 刷新页面后需重新登录</p>
     </div>
-    <ul id="list" class="list"></ul>
-    <p id="empty" class="empty" hidden>没有匹配的结果</p>
-  </main>
 
-  <footer class="footer container">
-    <span id="sync-status">加载中…</span> · 查看无需登录，修改需密码
-  </footer>
+  </section>
+  <div id="admin-screen" class="admin-layout" hidden>
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="URA守札社管理后台"><span><strong>URA守札社</strong><small>QQ 机器人管理</small></span></a>
 
-  <div id="modal" class="modal" hidden>
-    <div class="modal-box">
-      <h2>输入密码</h2>
-      <p class="modal-tip">修改清单需要密码</p>
-      <input id="modal-password" type="password" placeholder="请输入密码" autocomplete="off" />
-      <div class="modal-actions">
-        <button id="modal-cancel" type="button">取消</button>
-        <button id="modal-ok" type="button" class="primary">确定</button>
+      <nav class="navigation" aria-label="后台管理">
+        <button class="nav-item active" data-view="characters" aria-current="page">角色管理 <small id="nav-character-count">—</small></button>
+        <button class="nav-item" data-view="events">出摊计划 <small id="nav-event-count">—</small></button>
+        <button class="nav-item" data-view="shop">店铺设置</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="bot-state"><span id="bot-status-dot" class="status-dot"></span><span id="bot-status-text">读取接入配置…</span></div>
+        <a class="sidebar-link" href="/inventory.html" target="_blank" rel="noopener">库存管理 </a>
+        <button id="logout" class="sidebar-link">退出登录 </button>
       </div>
-      <p id="modal-error" class="modal-error" hidden>密码错误</p>
-    </div>
+    </aside>
+    <main class="workspace">
+      <div class="workspace-topline" hidden><span>管理后台 <span class="breadcrumb-divider">/</span> <span id="current-view-name">角色管理</span></span></div>
+      <div id="global-notice" class="notice" role="alert" hidden><span id="global-notice-text"></span><button id="dismiss-notice" aria-label="关闭提示">×</button></div>
+      <section id="view-characters" class="view" aria-labelledby="characters-title">
+        <header class="section-heading"><div><h1 id="characters-title">角色管理</h1><p>整理御守的制作状态，修改成功后即刻生效。</p></div><span class="command-label">/御守角色</span></header>
+        <div class="stats-grid">
+          <div class="stat-card"><span>全部角色</span><strong id="stat-total">—</strong></div>
+          <div class="stat-card"><span>未制作</span><strong id="stat-none">—</strong></div>
+          <div class="stat-card"><span>制作中</span><strong id="stat-doing">—</strong></div>
+          <div class="stat-card"><span>已制作</span><strong id="stat-done">—</strong></div>
+        </div>
+        <div class="panel character-panel">
+          <div class="list-toolbar"><div id="role-filters" class="segmented" role="group" aria-label="按制作状态筛选"><button data-filter="all" class="selected" aria-pressed="true">全部</button><button data-filter="none" aria-pressed="false">未制作</button><button data-filter="doing" aria-pressed="false">制作中</button><button data-filter="done" aria-pressed="false">已制作</button></div><div class="search-wrap"><input id="character-search" type="search" placeholder="搜索中文、日文或英文名称" autocomplete="off" aria-label="搜索角色" /></div></div>
+          <div class="list-meta"><span>共 <strong id="visible-character-count">—</strong> 位角色</span><span id="character-sync" role="status">正在加载…</span></div>
+          <div class="character-columns" aria-hidden="true"><span>角色名称</span><span>日文 / 繁体中文</span><span>制作状态</span></div>
+          <ul id="character-list" class="character-list" aria-label="御守角色"></ul>
+          <div id="characters-empty" class="empty-inline" hidden><strong>没有找到匹配的角色</strong><p>试试其他名称，或切换制作状态筛选。</p></div>
+          <div id="characters-load-error" class="empty-inline" hidden><strong>暂时无法读取角色清单</strong><p>请检查连接后重新加载。</p><button id="retry-characters" class="button secondary small">重新加载</button></div>
+        </div>
+      </section>
+      <section id="view-events" class="view" aria-labelledby="events-title" hidden>
+        <header class="section-heading"><div><h1 id="events-title">出摊计划</h1><p>机器人只展示已确认参加的计划。</p></div><button id="add-event" class="button primary">新增出摊计划</button></header>
+        <div class="section-summary"><span id="event-summary">正在加载计划…</span><span class="command-label">/出摊计划</span></div>
+        <ul id="event-list" class="event-list" aria-label="出摊计划列表"></ul>
+        <div id="events-empty" class="panel empty-state" hidden><h2>暂无出摊计划</h2><p>添加计划后，点击“保存并发布”使其生效。</p><button id="add-first-event" class="button primary">新增第一场计划</button></div>
+        <div id="events-unavailable" class="panel empty-state" hidden><h2>暂时无法读取出摊计划</h2><p>已有草稿会保留，请稍后重新加载。</p><button class="button secondary reload-settings">重新加载</button></div>
+        <p class="section-tip">计划按日期排序 · 活动结束当天仍显示进行中 · 日期按北京时间计算</p>
+      </section>
+      <section id="view-shop" class="view" aria-labelledby="shop-title" hidden>
+        <header class="section-heading"><div><h1 id="shop-title">店铺设置</h1><p>设置“/淘宝店铺”查询返回的链接。</p></div><span class="command-label">/淘宝店铺</span></header>
+        <div class="shop-grid"><div class="panel shop-form"><h2>淘宝店铺链接</h2><p class="muted">机器人收到“/淘宝店铺”后，会回复这个地址。</p><label for="shop-url">店铺地址</label><input id="shop-url" type="url" maxlength="2048" placeholder="https://shop…taobao.com/" autocomplete="off" disabled /><p id="shop-url-error" class="field-error" hidden></p><p class="field-hint">请填写完整的 HTTPS 链接。</p><a id="open-shop" class="text-link" target="_blank" rel="noopener" aria-disabled="true">打开店铺检查 </a></div><div class="panel shop-preview"><h2>回复预览</h2><div class="chat-reply"><div><p id="shop-preview-url">尚未填写店铺链接</p></div></div><p class="field-hint">预览仅供确认链接，保存并发布后生效。</p></div></div>
+      </section>
+      <div id="settings-savebar" class="savebar" hidden><div class="savebar-message"><span class="save-indicator"></span><div><strong id="settings-save-state">配置已载入</strong><p id="settings-save-detail">出摊计划与店铺设置会一起发布。</p></div></div><div class="savebar-actions"><button id="reload-settings" class="button secondary small">重新载入</button><button id="publish-settings" class="button primary small" disabled>保存并发布</button></div></div>
+
+    </main>
   </div>
-
-  <script src="app.js"></script>
+  <dialog id="event-dialog" class="event-dialog" aria-labelledby="event-dialog-title">
+    <form id="event-form"><div class="dialog-heading"><div><h2 id="event-dialog-title">新增出摊计划</h2></div><button id="close-event-dialog" type="button" class="close-button" aria-label="关闭">×</button></div><label for="event-name">马 Only 名称 <span class="required">*</span></label><input id="event-name" maxlength="200" placeholder="填写活动名称" required /><div class="date-fields"><div><label for="event-start">开始日期 <span class="required">*</span></label><input id="event-start" type="date" required /></div><div><label for="event-end">结束日期 <span class="optional">选填</span></label><input id="event-end" type="date" /></div></div><p class="field-hint">单日活动可留空结束日期。</p><label for="event-booth">摊位号 <span class="optional">选填</span></label><input id="event-booth" maxlength="100" placeholder="未公布可暂时留空" /><label class="checkbox-label"><input id="event-confirmed" type="checkbox" checked /><span>确认参加<span class="field-hint">勾选后，机器人会展示这场活动。</span></span></label><p id="event-form-error" class="field-error" role="alert" hidden></p><div class="dialog-actions"><button id="cancel-event" type="button" class="button secondary">取消</button><button type="submit" class="button primary">完成编辑</button></div><p class="dialog-note">完成编辑后，点击页面底部“保存并发布”。</p></form>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/admin.js"></script>
 </body>
 </html>

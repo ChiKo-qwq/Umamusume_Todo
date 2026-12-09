@@ -7,7 +7,7 @@ const { spawn } = require('node:child_process');
 function startTestServer({ port = 3000, password = 'inventory-local-test', qqBot } = {}) {
   const root = path.resolve(__dirname, '..');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'umamusume-inventory-'));
-  for (const file of ['server.js', 'scraper.js', 'characters.json', 'inventory.js', 'taobao.js', 'bot-config.js', 'bot-commands.js', 'bot-images.js', 'bot-image-worker.js', 'qq-bot.js']) {
+  for (const file of ['server.js', 'scraper.js', 'characters.json', 'inventory.js', 'taobao.js', 'bot-constants.js', 'bot-config.js', 'bot-settings.js', 'bot-commands.js', 'bot-images.js', 'bot-image-worker.js', 'qq-bot.js']) {
     fs.copyFileSync(path.join(root, file), path.join(directory, file));
   }
   fs.cpSync(path.join(root, 'public'), path.join(directory, 'public'), { recursive: true });

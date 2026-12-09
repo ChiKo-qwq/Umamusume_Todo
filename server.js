@@ -5,6 +5,7 @@ const { scrapeCharacters, charactersToCsv } = require('./scraper');
 const { createInventoryStore } = require('./inventory');
 const { createTaobaoClient, createTaobaoSync } = require('./taobao');
 const { loadBotConfig } = require('./bot-config');
+const { createBotSettingsStore } = require('./bot-settings');
 const { createCommandHandler } = require('./bot-commands');
 const { renderPngAsync } = require('./bot-images');
 const { createQqBotRouter } = require('./qq-bot');
@@ -17,6 +18,16 @@ const CSV_FILE = path.join(__dirname, process.env.CSV_PATH || 'umamusume_charact
 const DATA_DIR = path.join(__dirname, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const inventory = createInventoryStore(path.join(DATA_DIR, 'inventory.json'));
+let botSettings;
+let botSettingsError;
+try {
+  botSettings = createBotSettingsStore(path.join(DATA_DIR, 'bot-settings.json'), {
+    getInitialConfig: () => loadBotConfig(process.env.QQ_BOT_CONFIG || path.join(__dirname, 'config', 'qq-bot.json')),
+  });
+} catch (error) {
+  botSettingsError = error;
+  console.error('❌ 机器人管理数据不可用，请检查数据文件或备份');
+}
 
 const STATUSES = ['none', 'doing', 'done'];
 
@@ -51,10 +62,10 @@ try {
   // 首次启动
 }
 
-function save() {
+function save(nextState = state) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmp = STATE_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ version: state.version, status: state.status }, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify({ version: nextState.version, status: nextState.status }, null, 2));
   fs.renameSync(tmp, STATE_FILE);
 }
 
@@ -66,6 +77,16 @@ function itemsPayload() {
 function checkPassword(req) {
   const provided = req.headers['x-password'];
   return provided != null && String(provided) === PASSWORD;
+}
+
+function botSettingsPayload() {
+  return {
+    ...botSettings.snapshot(),
+    bot: {
+      enabled: process.env.QQ_BOT_ENABLED === 'true',
+      configured: Boolean((process.env.QQ_BOT_APP_ID || '').trim() && process.env.QQ_BOT_APP_SECRET),
+    },
+  };
 }
 
 // ---------- 每日刷新 ----------
@@ -125,14 +146,40 @@ app.use('/api/qq', createQqBotRouter({
   appSecret: process.env.QQ_BOT_APP_SECRET || '',
   handleCommand: createCommandHandler({
     getItems: () => itemsPayload().items,
-    getConfig: () => loadBotConfig(process.env.QQ_BOT_CONFIG || path.join(__dirname, 'config', 'qq-bot.json')),
+    getConfig: () => {
+      if (botSettingsError) throw botSettingsError;
+      return botSettings.getConfig();
+    },
     renderImage: (svg) => renderPngAsync(svg, {
       ...(process.env.QQ_BOT_FONT_PATH ? { fontFiles: [process.env.QQ_BOT_FONT_PATH] } : {}),
     }),
   }),
 }));
+app.use('/api/admin', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  if (!checkPassword(req)) return res.status(401).json({ error: '密码错误' });
+  next();
+}, express.json({ limit: '256kb' }));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
+
+app.get('/api/admin/bot', (req, res) => {
+  if (botSettingsError) return res.status(503).json({ error: '机器人管理数据损坏或无法读取，请检查数据文件或从备份恢复' });
+  res.json(botSettingsPayload());
+});
+
+app.post('/api/admin/bot', (req, res) => {
+  if (botSettingsError) return res.status(503).json({ error: '机器人管理数据损坏或无法读取，请检查数据文件或从备份恢复' });
+  try {
+    botSettings.update(req.body);
+    res.json(botSettingsPayload());
+  } catch (error) {
+    res.status(error.status || 500).json({
+      error: error.status ? error.message : '保存失败，请检查服务器存储后重试',
+      ...(error.status === 409 ? { current: botSettingsPayload() } : {}),
+    });
+  }
+});
 
 app.get('/api/items', (req, res) => res.json(itemsPayload()));
 
@@ -180,18 +227,19 @@ app.post('/api/items/:id', (req, res) => {
   if (!charIds.has(id)) return res.status(404).json({ error: 'Unknown item' });
   const status = req.body && req.body.status;
   if (!STATUSES.includes(status)) return res.status(400).json({ error: 'Invalid status' });
-  if (status === 'none') delete state.status[id];
-  else state.status[id] = status;
-  state.version += 1;
-  save();
+  const nextState = { version: state.version + 1, status: { ...state.status } };
+  if (status === 'none') delete nextState.status[id];
+  else nextState.status[id] = status;
+  save(nextState);
+  state = nextState;
   res.json({ id, status, version: state.version });
 });
 
 app.post('/api/reset', (req, res) => {
   if (!checkPassword(req)) return res.status(401).json({ error: '密码错误' });
-  state.status = {};
-  state.version += 1;
-  save();
+  const nextState = { version: state.version + 1, status: {} };
+  save(nextState);
+  state = nextState;
   res.json({ version: state.version });
 });
 
@@ -200,6 +248,14 @@ app.post('/api/refresh', async (req, res) => {
   if (refreshing) return res.json({ status: 'already-running' });
   res.json({ status: 'started' });
   refresh().catch((err) => console.error('❌ 手动刷新失败：', err.message));
+});
+
+app.use((error, req, res, next) => {
+  if (!req.path.startsWith('/api/')) return next(error);
+  if (error.type === 'entity.too.large') return res.status(413).json({ error: '请求内容超过允许的大小' });
+  if (error.type === 'entity.parse.failed') return res.status(400).json({ error: '请求必须是有效的 JSON' });
+  console.error('❌ API 请求处理失败');
+  res.status(500).json({ error: '服务器处理请求失败，请稍后重试' });
 });
 
 app.listen(PORT, () => {
