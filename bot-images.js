@@ -89,17 +89,16 @@ function badge(x, y, label, tone, width = 94) {
   return rect(x, y, width, 32, color, 16) + text(x + width / 2, y + 23, label, { size: 19, weight: 600, fill: labelColor, anchor: 'middle' });
 }
 
-function header(title, subtitle, stats, legend) {
+function header(title, stats, legend) {
   return [
     rect(0, 0, WIDTH, 12, PALETTE.green),
-    text(MARGIN, 66, 'URA守札社  /  OMAMORI', { size: 23, weight: 600, fill: PALETTE.green }),
+    text(MARGIN, 66, 'URA守札社', { size: 23, weight: 600, fill: PALETTE.green }),
     text(MARGIN, 139, title, { size: 58, weight: 700, fill: PALETTE.dark }),
-    text(MARGIN, 183, subtitle, { size: 23, fill: PALETTE.muted }),
-    text(MARGIN, 226, stats, { size: 23, fill: PALETTE.text }),
-    rect(MARGIN, 253, 14, 14, PALETTE.gray, 7),
-    text(MARGIN + 25, 268, legend[0], { size: 21, fill: PALETTE.grayText }),
-    rect(MARGIN + 375, 253, 14, 14, PALETTE.green, 7),
-    text(MARGIN + 400, 268, legend[1], { size: 21, fill: PALETTE.greenText }),
+    text(MARGIN, 182, stats, { size: 23, fill: PALETTE.text }),
+    rect(MARGIN, 209, 14, 14, PALETTE.gray, 7),
+    text(MARGIN + 25, 224, legend[0], { size: 21, fill: PALETTE.grayText }),
+    rect(MARGIN + 375, 209, 14, 14, PALETTE.green, 7),
+    text(MARGIN + 400, 224, legend[1], { size: 21, fill: PALETTE.greenText }),
   ].join('');
 }
 
@@ -190,6 +189,7 @@ function buildEventSvg(events, { now: suppliedNow } = {}) {
   const now = validNow(suppliedNow);
   if (!Array.isArray(events)) throw new TypeError('出摊计划必须为数组');
   const today = shanghaiDay(now);
+  const priority = { ongoing: 0, upcoming: 1, past: 2 };
   const confirmed = events.filter((event) => event && event.confirmed !== false).map((event, index) => {
     if (typeof event.name !== 'string' || !event.name.trim() || !validCalendarDate(event.startDate) ||
         (event.endDate && (!validCalendarDate(event.endDate) || event.endDate < event.startDate))) {
@@ -197,10 +197,17 @@ function buildEventSvg(events, { now: suppliedNow } = {}) {
     }
     const end = event.endDate || event.startDate;
     return { ...event, index, status: end < today ? 'past' : event.startDate > today ? 'upcoming' : 'ongoing' };
-  }).sort((first, second) => first.startDate < second.startDate ? -1 : first.startDate > second.startDate ? 1 : first.index - second.index);
+  }).sort((first, second) => {
+    const groupOrder = priority[first.status] - priority[second.status];
+    if (groupOrder) return groupOrder;
+    const firstDate = first.status === 'past' ? first.endDate || first.startDate : first.startDate;
+    const secondDate = second.status === 'past' ? second.endDate || second.startDate : second.startDate;
+    const dateOrder = firstDate < secondDate ? -1 : firstDate > secondDate ? 1 : 0;
+    return (first.status === 'upcoming' ? dateOrder : -dateOrder) || first.index - second.index;
+  });
   const count = (status) => confirmed.filter((event) => event.status === status).length;
-  const body = [header('出摊计划', '已确定的马 Only · 按日期从早到晚排序', `共 ${confirmed.length} 场  ·  已结束 ${count('past')}  ·  进行中 ${count('ongoing')}  ·  未开始 ${count('upcoming')}`, ['灰色：已结束', '绿色：未开始 / 进行中'])];
-  let y = 322;
+  const body = [header('出摊计划', `共 ${confirmed.length} 场  ·  已结束 ${count('past')}  ·  进行中 ${count('ongoing')}  ·  未开始 ${count('upcoming')}`, ['灰色：已结束', '绿色：未开始 / 进行中'])];
+  let y = 278;
   if (!confirmed.length) {
     body.push(rect(MARGIN, y, CONTENT_WIDTH, 168, '#FFFFFF', 16),
       text(WIDTH / 2, y + 73, '暂无已确定的出摊计划', { size: 32, fill: PALETTE.text, anchor: 'middle' }),

@@ -66,21 +66,34 @@ test('角色和计划文字全部转义，长名称换行而不是截断', () =>
   assert.match(escapedPlan, /&lt;img src=x&gt;&amp;/);
 });
 
-test('仅包含已确认计划，按开始日期升序列出名称、日期和摊位', () => {
+test('仅包含已确认计划，进行中置顶、未来最近优先、往期按结束日最近优先且同日期稳定', () => {
   const events = [
-    event('未来', '2027-01-02', { booth: 'A-12' }),
+    event('较远未来', '2027-01-02'),
     event('未确定，不显示', '2026-01-01', { confirmed: false }),
-    event('过去', '2026-10-01'),
-    event('进行中', '2026-12-08', { endDate: '2026-12-10', booth: 'B-20' }),
+    event('最近开始但较早结束', '2026-12-07'),
+    event('较早开始的进行中', '2026-12-01', { endDate: '2026-12-12' }),
+    event('最近未来第一场', '2026-12-10', { booth: 'A-12' }),
+    event('最近结束的跨日往期', '2026-11-28', { endDate: '2026-12-08' }),
+    event('最近开始的进行中第一场', '2026-12-08', { endDate: '2026-12-10', booth: 'B-20' }),
+    event('最近未来第二场', '2026-12-10'),
+    event('相同结束日期的往期', '2026-12-02', { endDate: '2026-12-08' }),
+    event('较久往期', '2026-10-01'),
+    event('最近开始的进行中第二场', '2026-12-08', { endDate: '2026-12-11' }),
   ];
   const before = structuredClone(events);
   const svg = buildEventSvg(events, { now });
   const groups = eventGroups(svg);
-  assert.deepEqual(groups.map(({ date }) => date), ['2026-10-01', '2026-12-08', '2027-01-02']);
-  assert.deepEqual(groups.map(({ status }) => status), ['past', 'ongoing', 'upcoming']);
-  assert.match(groups[0].body, /fill="#ECEFED"/);
-  assert.match(groups[1].body, /fill="#E4F1E7"/);
-  assert.match(groups[2].body, /fill="#E4F1E7"/);
+  assert.deepEqual(groups.map(({ body }) => body.match(/<text[^>]*>(.*?)<\/text>/)[1]), [
+    '最近开始的进行中第一场', '最近开始的进行中第二场', '较早开始的进行中',
+    '最近未来第一场', '最近未来第二场', '较远未来',
+    '最近结束的跨日往期', '相同结束日期的往期', '最近开始但较早结束', '较久往期',
+  ]);
+  assert.deepEqual(groups.map(({ status }) => status), [
+    'ongoing', 'ongoing', 'ongoing', 'upcoming', 'upcoming', 'upcoming', 'past', 'past', 'past', 'past',
+  ]);
+  for (const { status, body } of groups) {
+    assert.match(body, status === 'past' ? /fill="#ECEFED"/ : /fill="#E4F1E7"/);
+  }
   assert.match(svg, /2026年12月8日 至 2026年12月10日/);
   assert.match(svg, /摊位号：A-12/);
   assert.match(svg, /摊位号：待公布/);
