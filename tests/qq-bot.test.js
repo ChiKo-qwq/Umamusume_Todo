@@ -133,6 +133,33 @@ test('私聊图片使用单聊上传端点和 user_openid；已有 AT 前缀清�
   assert.equal(f.calls[2].body.msg_id, 'c2c-id');
 });
 
+test('群聊和私聊图文回复先上传，再按顺序发送说明和图片，使用不同序号', async (t) => {
+  for (const [kind, caption] of [
+    ['group', '下面是御守制作清单哦～'], ['c2c', '下面是我们的出摊计划！'],
+  ]) {
+    await t.test(kind, async (t) => {
+      const f = await fixture(t, { handleCommand: async () => ({ ...picture, content: caption }) });
+      const message = kind === 'group' ? event() : event({
+        t: 'C2C_MESSAGE_CREATE', d: { id: 'c2c-id', author: { user_openid: 'user/openid' }, content: '/出摊计划' },
+      });
+      await f.post(JSON.stringify(message));
+      await f.router.whenIdle();
+      assert.equal(f.calls.length, 4);
+      const route = `https://api.bot.qq.com/v2/${kind === 'group' ? 'groups/group-openid' : 'users/user%2Fopenid'}`;
+      assert.equal(f.calls[1].url, route + '/files');
+      assert.deepEqual(f.calls[2].body, {
+        msg_id: message.d.id, msg_seq: 1, msg_type: 0, content: caption,
+      });
+      assert.deepEqual(f.calls[3].body, {
+        msg_id: message.d.id, msg_seq: 2, msg_type: 7, media: { file_info: 'opaque-file-info' },
+      });
+      assert.equal(f.calls[2].url, route + '/messages');
+      assert.equal(f.calls[3].url, route + '/messages');
+      assert.equal(f.logs.length, 0);
+    });
+  }
+});
+
 test('淘宝店铺返回文本链接，不上传图片；普通聊天和未订阅事件保持安静', async (t) => {
   const f = await fixture(t, { handleCommand: async (text) => text === '/淘宝店铺' ? textReply : null });
   await f.post(JSON.stringify(event({ d: { ...event().d, content: '/淘宝店铺' } })));
@@ -237,12 +264,40 @@ test('图片上传及消息发送分别有界重试；发消息重试不再次�
   assert.equal(f.logs.length, 0);
 });
 
+test('图文各阶段重试保留原文和序号，不重新上传或重发已成功的说明', async (t) => {
+  let uploads = 0;
+  const messages = [];
+  const attempts = new Map();
+  const caption = '下面是御守制作清单哦～';
+  const f = await fixture(t, {
+    handleCommand: async () => ({ ...picture, content: caption }),
+    fetchImpl: async (url, request) => {
+      if (url.endsWith('/app/getAppAccessToken')) return mockResponse({ access_token: 'token', expires_in: 7200 });
+      if (url.endsWith('/files')) return ++uploads === 1 ? mockResponse({ err_code: 850027 }) : mockResponse({ file_info: 'file-info' });
+      const body = JSON.parse(request.body);
+      messages.push(body);
+      attempts.set(body.msg_seq, (attempts.get(body.msg_seq) || 0) + 1);
+      return attempts.get(body.msg_seq) === 1 ? mockResponse({ err_code: 50001 }, 503) : mockResponse({ id: 'sent' });
+    },
+  });
+  await f.post(JSON.stringify(event()));
+  await f.router.whenIdle();
+  assert.equal(uploads, 2);
+  assert.deepEqual(messages.map(({ msg_seq }) => msg_seq), [1, 1, 2, 2]);
+  assert.deepEqual(messages[0], messages[1]);
+  assert.deepEqual(messages[2], messages[3]);
+  assert.equal(messages[0].content, caption);
+  assert.equal(Object.hasOwn(messages[2], 'content'), false);
+  assert.equal(messages[2].media.file_info, 'file-info');
+  assert.equal(f.logs.length, 0);
+});
+
 test('上传失败或没有 file_info 时只发明确错误提示，不发送空图或泄露上游内容', async (t) => {
   for (const uploadResult of [{ err_code: 40093002, message: appSecret }, {}, { file_info: '' }]) {
     await t.test(JSON.stringify(uploadResult).slice(0, 35), async (t) => {
       const messages = [];
       let uploads = 0;
-      const f = await fixture(t, { fetchImpl: async (url, request) => {
+      const f = await fixture(t, { handleCommand: async () => ({ ...picture, content: '下面是御守制作清单哦～' }), fetchImpl: async (url, request) => {
         if (url.endsWith('/app/getAppAccessToken')) return mockResponse({ access_token: 'token', expires_in: 7200 });
         if (url.endsWith('/files')) { uploads++; return mockResponse(uploadResult); }
         messages.push(JSON.parse(request.body));
@@ -269,6 +324,26 @@ test('空图、超限图片与非 PNG/JPEG 在编码和网络请求前拒绝', a
     await assert.rejects(client.reply({ kind: 'group', target: 'g', messageId: 'm', result: { type: 'image', buffer } }));
   }
   assert.equal(requests, 0);
+});
+
+test('图片说明在网络请求前校验，按 UTF-8 字节计长且保留合法说明原文', async () => {
+  const calls = [];
+  const client = createQqClient({ appId, appSecret, fetchImpl: async (url, request) => {
+    calls.push({ url, body: JSON.parse(request.body) });
+    return url.endsWith('/app/getAppAccessToken') ? mockResponse({ access_token: 'token', expires_in: 7200 })
+      : url.endsWith('/files') ? mockResponse({ file_info: 'file-info' }) : mockResponse({ id: 'sent' });
+  } });
+  const base = { kind: 'group', target: 'g', messageId: 'm' };
+  for (const content of ['', ' \n ', null, 1, 'x'.repeat(1801), '黄'.repeat(601)]) {
+    await assert.rejects(client.reply({ ...base, result: { ...picture, content } }), /图片说明/);
+    assert.equal(calls.length, 0);
+  }
+  const caption = '黄'.repeat(600);
+  await client.reply({ ...base, result: { ...picture, content: caption } });
+  assert.equal(calls.length, 4);
+  assert.equal(calls[2].body.content, caption);
+  assert.equal(calls[2].body.msg_seq, 1);
+  assert.equal(calls[3].body.msg_seq, 2);
 });
 
 test('异步生成失败会回复通用错误，日志不记录原始异常或凭据', async (t) => {
@@ -328,4 +403,31 @@ test('图片发送失败时记录错误并尝试文字提示，同一序号防�
   assert.deepEqual(sent.map((body) => body.msg_type), [7, 0]);
   assert.deepEqual(sent.map((body) => [body.msg_id, body.msg_seq]), [['message-1', 1], ['message-1', 1]]);
   assert.equal(f.logs.length, 1);
+});
+
+test('图文发送中途失败时错误提示使用下一个序号，不与已发送内容冲突', async (t) => {
+  const caption = '下面是我们的出摊计划！';
+  for (const failedType of [0, 7]) {
+    await t.test('failed msg_type=' + failedType, async (t) => {
+      const messages = [];
+      const f = await fixture(t, {
+        handleCommand: async () => ({ ...picture, content: caption }),
+        fetchImpl: async (url, request) => {
+          if (url.endsWith('/app/getAppAccessToken')) return mockResponse({ access_token: 'token', expires_in: 7200 });
+          if (url.endsWith('/files')) return mockResponse({ file_info: 'image-info' });
+          const body = JSON.parse(request.body);
+          messages.push(body);
+          return body.msg_type === failedType && (failedType !== 0 || body.content === caption)
+            ? mockResponse({ err_code: 850019 }, 400) : mockResponse({ id: 'sent' });
+        },
+      });
+      await f.post(JSON.stringify(event()));
+      await f.router.whenIdle();
+      assert.deepEqual(messages.map(({ msg_seq }) => msg_seq), failedType === 0 ? [1, 2] : [1, 2, 3]);
+      assert.ok(messages.every(({ msg_id }) => msg_id === 'message-1'));
+      assert.equal(messages.at(-1).msg_type, 0);
+      assert.match(messages.at(-1).content, /暂时失败/);
+      assert.equal(f.logs.length, 1);
+    });
+  }
 });

@@ -44,6 +44,10 @@ function imageUpload(result) {
   };
 }
 
+function validTextContent(content) {
+  return typeof content === 'string' && content.trim() && Buffer.byteLength(content, 'utf8') <= MAX_TEXT_BYTES;
+}
+
 function createQqClient({
   appId, appSecret, fetchImpl = globalThis.fetch, now = Date.now,
   retryDelay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -121,27 +125,46 @@ function createQqClient({
   }
 
   return {
-    async reply({ kind, target, messageId, result }) {
+    async reply({ kind, target, messageId, result, sequence = 1 }) {
       if (!['group', 'c2c'].includes(kind) || typeof target !== 'string' || !target ||
-          typeof messageId !== 'string' || !messageId) throw apiError('QQ 回复目标无效');
-      const route = `/v2/${kind === 'group' ? 'groups' : 'users'}/${encodeURIComponent(target)}`;
-      const body = { msg_id: messageId, msg_seq: 1 };
-      if (result?.type === 'image') {
-        const uploaded = await authorizedRequest(route + '/files', imageUpload(result), 30000);
-        if (typeof uploaded.file_info !== 'string' || !uploaded.file_info.trim()) {
-          throw apiError('QQ 图片上传未返回 file_info');
-        }
-        body.msg_type = 7;
-        body.media = { file_info: uploaded.file_info };
-      } else if (result?.type === 'text' && typeof result.content === 'string' && result.content.trim() &&
-                 Buffer.byteLength(result.content, 'utf8') <= MAX_TEXT_BYTES) {
-        body.msg_type = 0;
-        body.content = result.content;
-      } else {
-        throw apiError('QQ 指令返回的消息格式无效');
+          typeof messageId !== 'string' || !messageId || !Number.isSafeInteger(sequence) || sequence < 1) {
+        throw apiError('QQ 回复目标无效');
       }
-      // 重试消息时沿用 file_info、msg_id 和 msg_seq，不再次上传或重复发送。
-      return authorizedRequest(route + '/messages', body, 5000);
+      const route = `/v2/${kind === 'group' ? 'groups' : 'users'}/${encodeURIComponent(target)}`;
+      const body = { msg_id: messageId, msg_seq: sequence };
+      let fallbackSequence;
+      try {
+        if (result?.type === 'image') {
+          if (result.content !== undefined && !validTextContent(result.content)) {
+            throw apiError('QQ 图片说明必须是非空文字，且不能超过 1800 字节');
+          }
+          const uploaded = await authorizedRequest(route + '/files', imageUpload(result), 30000);
+          if (typeof uploaded.file_info !== 'string' || !uploaded.file_info.trim()) {
+            throw apiError('QQ 图片上传未返回 file_info');
+          }
+          if (result.content !== undefined) {
+            // 按当前官方消息类型分别发送文字和媒体；同一 msg_id 使用不同序号。
+            fallbackSequence = sequence + 1;
+            await authorizedRequest(route + '/messages', {
+              msg_id: messageId, msg_seq: sequence, msg_type: 0, content: result.content,
+            }, 5000);
+            body.msg_seq = sequence + 1;
+            fallbackSequence = sequence + 2;
+          }
+          body.msg_type = 7;
+          body.media = { file_info: uploaded.file_info };
+        } else if (result?.type === 'text' && validTextContent(result.content)) {
+          body.msg_type = 0;
+          body.content = result.content;
+        } else {
+          throw apiError('QQ 指令返回的消息格式无效');
+        }
+        // 每一条消息的重试保持原序号，不再次上传或重新发送已成功的说明文字。
+        return await authorizedRequest(route + '/messages', body, 5000);
+      } catch (error) {
+        if (fallbackSequence !== undefined) error.fallbackSequence = fallbackSequence;
+        throw error;
+      }
     },
   };
 }
@@ -230,9 +253,9 @@ function createQqBotRouter({
         await client.reply({ ...context, result });
       } catch (error) {
         logger.error('QQ 指令回复失败', { status: error.status, code: error.code });
-        // 上传失败不发空图；同一序号也避免未知发送结果造成重复回复。
+        // 已发送图文说明时，错误提示不能复用它的序号而被平台去重。
         if (result.type === 'text' && result.content === FAILURE_TEXT) return;
-        try { await client.reply({ ...context, result: { type: 'text', content: FAILURE_TEXT } }); } catch (fallbackError) {
+        try { await client.reply({ ...context, sequence: error.fallbackSequence ?? 1, result: { type: 'text', content: FAILURE_TEXT } }); } catch (fallbackError) {
           logger.error('QQ 错误提示发送失败', { status: fallbackError.status, code: fallbackError.code });
         }
       }

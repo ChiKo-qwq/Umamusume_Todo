@@ -189,7 +189,7 @@ test('后台保存后，既有机器人处理器读取新出摊图和店铺链�
   const shopUrl = 'https://shop418316752.taobao.com/category.htm?from=backend-test';
   const saved = await server.request('POST', changes(snapshot, { events, shopUrl }));
   assert.equal(saved.status, 200);
-  assert.deepEqual(await handler('/淘宝店铺'), { type: 'text', content: 'URA守札社 淘宝店铺\n' + shopUrl });
+  assert.deepEqual(await handler('/淘宝店铺'), { type: 'text', content: '这是我们的淘宝店铺！\n' + shopUrl });
   const image = await handler('/出摊计划');
   assert.equal(image.type, 'image');
   assert.ok(image.buffer.subarray(0, 8).equals(pngSignature));

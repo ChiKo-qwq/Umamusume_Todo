@@ -92,12 +92,14 @@ test('真实后端提供后台登录页并保留角色权限；已保存状态�
   const characters = await handler('/御守角色');
   assertPng(characters, 3000);
   assert.equal(characters.filename, 'omamori-characters.png');
+  assert.equal(characters.content, '下面是御守制作清单哦～');
   const events = await handler('/出摊计划');
   assertPng(events, 500);
   assert.equal(events.filename, 'event-plans.png');
+  assert.equal(events.content, '下面是我们的出摊计划！');
   const shop = await handler('/淘宝店铺');
   assert.deepEqual(shop, {
-    type: 'text', content: 'URA守札社 淘宝店铺\nhttps://shop418316752.taobao.com/category.htm',
+    type: 'text', content: '这是我们的淘宝店铺！\nhttps://shop418316752.taobao.com/category.htm',
   });
   assert.equal(fs.readFileSync(configFile, 'utf8'), configBefore);
   assert.deepEqual(JSON.parse(fs.readFileSync(configFile, 'utf8')).events, []);

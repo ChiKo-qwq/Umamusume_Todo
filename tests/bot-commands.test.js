@@ -136,7 +136,7 @@ test('店铺指令只读取配置，不读取角色、不渲染图片、不依�
     renderImage: () => { throw new Error('不应渲染'); },
   });
   assert.deepEqual(await handler('/淘宝店铺'), {
-    type: 'text', content: 'URA守札社 淘宝店铺\nhttps://shop418316752.taobao.com/category.htm',
+    type: 'text', content: '这是我们的淘宝店铺！\nhttps://shop418316752.taobao.com/category.htm',
   });
   assert.equal(reads, 1);
 });
@@ -152,6 +152,7 @@ test('角色指令一次读取全部角色快照，一张图片不依赖出摊�
   const result = await handler(' /御守角色 ');
   assert.equal(result.type, 'image');
   assert.equal(result.filename, 'omamori-characters.png');
+  assert.equal(result.content, '下面是御守制作清单哦～');
   assert.equal(result.buffer, fakePng);
   assert.equal(svgs.length, 1);
   assert.equal(reads, 1);
@@ -171,6 +172,7 @@ test('出摊指令仅绘制已确认记录，包含过去未来及空摊位，�
   const result = await handler('/出摊计划');
   assert.equal(result.type, 'image');
   assert.equal(result.filename, 'event-plans.png');
+  assert.equal(result.content, '下面是我们的出摊计划！');
   assert.equal(svgs.length, 1);
   for (const name of ['已结束的马 Only', '未来已确认马 Only', '未显式填确认字段']) assert.ok(svgs[0].includes(name));
   assert.ok(!svgs[0].includes('还未确认的活动'));

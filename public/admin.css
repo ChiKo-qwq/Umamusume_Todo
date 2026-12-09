@@ -5,3 +5,4 @@
 /* Compact functional layout. */
 .stats-grid{display:flex;align-items:center;flex-wrap:wrap;gap:8px 24px;margin-bottom:17px}.stat-card{display:flex;justify-content:flex-start;gap:7px;border:0;border-radius:0;padding:0}.stat-card>span{font-size:13px;color:#555}.stat-card strong{font-size:14px;font-weight:600}.sidebar-link{white-space:nowrap}.save-indicator{display:none}.search-wrap{padding:0 8px}.event-row{padding:13px 16px}.brand small{margin-top:2px}
 @media(max-width:700px){.stats-grid{gap:7px 18px;margin-bottom:15px}.stat-card{padding:0}.stat-card>span{font-size:12px}.stat-card strong{font-size:13px}.sidebar-bottom{gap:13px}.sidebar-link{display:block;white-space:nowrap}.section-heading>.button{font-size:11px}.event-row{padding:12px}.workspace{padding-top:20px}}
+#shop-preview-url{white-space:pre-line}

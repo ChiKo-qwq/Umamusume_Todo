@@ -53,6 +53,7 @@ async function main() {
   const file = output || path.resolve(__dirname, '../outputs/qq-bot', path.basename(result.filename || 'preview.png'));
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, result.buffer);
+  if (result.content) console.log(result.content);
   console.log(`已生成：${file}`);
 }
 

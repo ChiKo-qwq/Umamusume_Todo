@@ -20,18 +20,21 @@ function createCommandHandler({ getItems, getConfig, now = () => new Date(), ren
     const options = { now: now() };
     let svg;
     let filename;
+    let content;
     if (command === '/御守角色') {
       const items = structuredClone(getItems());
       svg = images.buildCharacterSvg(items, options);
       filename = 'omamori-characters.png';
+      content = '下面是御守制作清单哦～';
     } else {
       const events = structuredClone(getConfig().events.filter((event) => event.confirmed !== false));
       svg = images.buildEventSvg(events, options);
       filename = 'event-plans.png';
+      content = '下面是我们的出摊计划！';
     }
     const buffer = await (renderImage || images.renderPngAsync)(svg);
     if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error('QQ 查询图片生成失败');
-    return { type: 'image', buffer, filename };
+    return { type: 'image', content, buffer, filename };
   };
 }
 

@@ -325,7 +325,7 @@
     const value = state.draft ? state.draft.shopUrl : '';
     if ($('shop-url').value !== value) $('shop-url').value = value;
     $('shop-url').disabled = !state.draft || state.saving || state.loadingSettings;
-    $('shop-preview-url').textContent = value.trim() || '尚未填写店铺链接';
+    $('shop-preview-url').textContent = '这是我们的淘宝店铺！\n' + (value.trim() || '尚未填写店铺链接');
     const valid = validShop(value.trim());
     $('open-shop').setAttribute('aria-disabled', String(!valid));
     if (valid) $('open-shop').href = value.trim();
