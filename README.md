@@ -143,6 +143,70 @@ docker compose up -d --build
 
 运行 `npm run test:inventory` 验证库存、权限、冲突、持久化、淘宝签名、错误处理与零点调度。测试使用临时目录及模拟淘宝响应，不会修改真实店铺。
 
+## QQ 查询机器人
+
+机器人支持三个固定指令，群聊中使用 QQ 的 `@` 功能选中机器人后发送，单聊中可直接发送：
+
+| 指令 | 回复 |
+| --- | --- |
+| `@机器人 /御守角色` | 所有角色的 PNG 长图，按简体中文名的完整拼音 A–Z 排序 |
+| `@机器人 /出摊计划` | 所有已确定出摊的马 Only 长图，按开始日期从早到晚排列 |
+| `@机器人 /淘宝店铺` | 淘宝店铺链接 |
+
+角色图按拼音顺序连续排列，已完成制作用绿色、未开始用灰色、制作中用黄色标注，并显示对应状态文字；制作状态与库存无关。角色图不显示表头或首字母检索目录，页脚保留更新时间。出摊图包含名称、日期与摊位号，已结束用灰色，未开始及进行中用绿色。日期以北京时间判断，结束当天仍算进行中。所有匹配项均放在同一张长图中，不分页，不省略往期出摊。
+
+### 先在本地预览
+
+```bash
+npm ci
+npm run qq:preview -- "/御守角色"
+npm run qq:preview -- "/出摊计划"
+npm run qq:preview -- "/淘宝店铺"
+```
+
+图片默认输出到 `outputs/qq-bot/`，也可加 `--out /图片的完整路径.png`。预览只读取数据、生成图片，不启动定时抓取或淘宝同步，不调用 QQ 接口，也不修改角色进度。长图在后台线程中生成，不阻塞清单服务。直接 Node 部署需要可用的中文字体，自动探测 macOS 的 Arial Unicode / PingFang、Linux 的 Noto CJK 等；也可用环境变量 `QQ_BOT_FONT_PATH` 指定 `.ttf/.otf/.ttc` 字体文件。Docker 构建时会安装中文字体。
+
+### 维护出摊计划和店铺链接
+
+编辑 `config/qq-bot.json`，每次查询会重新读取，更新后无需重启机器人。示例结构如下（示例活动仅用于说明格式，请替换为真实记录）：
+
+```json
+{
+  "shopUrl": "https://shop418316752.taobao.com/category.htm",
+  "events": [
+    {
+      "name": "示例马 Only",
+      "startDate": "2027-01-02",
+      "endDate": "",
+      "booth": "A-01",
+      "confirmed": true
+    }
+  ]
+}
+```
+
+日期格式为 `YYYY-MM-DD`；多日活动填结束日期，单日活动留空。摊位未公布时 `booth` 留空，图片显示“待公布”。`confirmed` 不填视为已确定，设为 `false` 的活动不展示。当前配置没有虚构的出摊记录，空列表会生成“暂无已确定的出摊计划”图片。店铺默认使用此前提供的 URA 店铺链接，可在同一文件修改。
+
+Docker Compose 已只读挂载 `./config:/app/config`。直接 Node 运行也可通过 `QQ_BOT_CONFIG` 指定其他 JSON 配置文件路径。配置损坏会提示查询失败，不会静默用空记录代替。
+
+### 连接 QQ 官方机器人
+
+1. 在 [QQ 开放平台](https://q.qq.com/) 创建机器人，取得 `AppID`、`AppSecret`，并确认后台有 Webhook 事件回调配置入口。
+2. 将 `.env.example` 复制为 `.env`，保留原有网站配置，填写 `QQ_BOT_APP_ID`、`QQ_BOT_APP_SECRET`，将 `QQ_BOT_ENABLED` 设为 `true`。凭据仅保存在服务器，不提交到 Git。
+3. 为网站配置公网可访问的 HTTPS 地址，运行 `docker compose up -d --build`，或向 Node / pm2 进程注入对应环境变量并重启。直接 `npm start` 不会自动加载 `.env`。
+4. 服务启动后，在 QQ 后台将 Webhook 地址设为 `https://你的域名/api/qq/webhook`，通过地址验证，并订阅 `GROUP_AT_MESSAGE_CREATE`（群聊 @ 消息）和需要时的 `C2C_MESSAGE_CREATE`（单聊消息）。
+5. 按控制台要求设置使用范围、测试账号/群和公网出口 IP 白名单，添加机器人后实测三条指令。
+
+普通查询在回调确认后处理。图片通过 QQ 官方文件接口直接上传，再作为图片消息回复，不依赖公开图片托管地址。未识别的指令不会回复，机器人没有通过 QQ 修改网站数据的功能。请保持服务器时钟同步，反向代理需原样转发回调正文和 `X-Signature-*` 请求头。允许的 HTTPS 回调端口及权限以[官方 Webhook 文档](https://bot.q.qq.com/wiki/develop/api-v2/dev-prepare/event-emit/webhook.html)和控制台为准。
+
+后台发送失败会记录脱敏后的错误，用户可以重新发送指令。进程重启期间尚未发送的查询不会持久化。
+
+```bash
+npm run test:qq
+```
+
+测试使用本地临时数据和模拟 QQ API，不会发送真实群消息；真实接入仍需使用自己的机器人完成联调。
+
 ## 部署方式（任选其一）
 
 ### 方式 A：直接用 Node 运行

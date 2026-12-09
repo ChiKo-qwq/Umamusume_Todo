@@ -5,13 +5,17 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test:inventory": "node --test tests/inventory.test.js"
+    "test:inventory": "node --test tests/inventory.test.js",
+    "test:qq": "node --test tests/bot-commands.test.js tests/bot-images.test.js tests/bot-integration.test.js tests/qq-bot.test.js",
+    "qq:preview": "node scripts/qq-preview.js"
   },
   "engines": {
     "node": ">=18"
   },
   "dependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "cheerio": "^1.0.0",
-    "express": "^4.21.0"
+    "express": "^4.21.0",
+    "pinyin-pro": "3.29.5"
   }
 }

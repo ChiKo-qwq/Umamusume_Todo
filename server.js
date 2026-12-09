@@ -4,6 +4,10 @@ const path = require('path');
 const { scrapeCharacters, charactersToCsv } = require('./scraper');
 const { createInventoryStore } = require('./inventory');
 const { createTaobaoClient, createTaobaoSync } = require('./taobao');
+const { loadBotConfig } = require('./bot-config');
+const { createCommandHandler } = require('./bot-commands');
+const { renderPngAsync } = require('./bot-images');
+const { createQqBotRouter } = require('./qq-bot');
 
 const PORT = process.env.PORT || 3000;
 const PASSWORD = process.env.PASSWORD || '12345678';
@@ -114,6 +118,19 @@ function scheduleDailyRefresh() {
 
 // ---------- 应用（单端口，读取公开，写入需密码） ----------
 const app = express();
+// QQ 回调需要对原始正文验签，须在全局 JSON 解析之前挂载。
+app.use('/api/qq', createQqBotRouter({
+  enabled: process.env.QQ_BOT_ENABLED === 'true',
+  appId: (process.env.QQ_BOT_APP_ID || '').trim(),
+  appSecret: process.env.QQ_BOT_APP_SECRET || '',
+  handleCommand: createCommandHandler({
+    getItems: () => itemsPayload().items,
+    getConfig: () => loadBotConfig(process.env.QQ_BOT_CONFIG || path.join(__dirname, 'config', 'qq-bot.json')),
+    renderImage: (svg) => renderPngAsync(svg, {
+      ...(process.env.QQ_BOT_FONT_PATH ? { fontFiles: [process.env.QQ_BOT_FONT_PATH] } : {}),
+    }),
+  }),
+}));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 

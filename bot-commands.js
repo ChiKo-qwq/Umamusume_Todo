@@ -1,0 +1,36 @@
+function createCommandHandler({ getItems, getConfig, now = () => new Date(), renderImage } = {}) {
+  if (typeof getItems !== 'function' || typeof getConfig !== 'function' || typeof now !== 'function' ||
+      (renderImage !== undefined && typeof renderImage !== 'function')) {
+    throw new TypeError('QQ 查询需要提供角色与配置读取函数');
+  }
+
+  return async function handleCommand(text) {
+    if (typeof text !== 'string') return null;
+    const command = text.normalize('NFKC').trim();
+    if (!['/御守角色', '/出摊计划', '/淘宝店铺'].includes(command)) return null;
+
+    if (command === '/淘宝店铺') {
+      return { type: 'text', content: 'URA守札社 淘宝店铺\n' + getConfig().shopUrl };
+    }
+
+    // 字体与图片模块仅在图片指令中加载，店铺查询不依赖图片渲染。
+    const images = require('./bot-images');
+    const options = { now: now() };
+    let svg;
+    let filename;
+    if (command === '/御守角色') {
+      const items = structuredClone(getItems());
+      svg = images.buildCharacterSvg(items, options);
+      filename = 'omamori-characters.png';
+    } else {
+      const events = structuredClone(getConfig().events.filter((event) => event.confirmed !== false));
+      svg = images.buildEventSvg(events, options);
+      filename = 'event-plans.png';
+    }
+    const buffer = await (renderImage || images.renderPngAsync)(svg);
+    if (!Buffer.isBuffer(buffer) || !buffer.length) throw new Error('QQ 查询图片生成失败');
+    return { type: 'image', buffer, filename };
+  };
+}
+
+module.exports = { createCommandHandler };

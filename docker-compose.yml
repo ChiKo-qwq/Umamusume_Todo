@@ -10,6 +10,10 @@ services:
       TAOBAO_APP_KEY: ${TAOBAO_APP_KEY:-}
       TAOBAO_APP_SECRET: ${TAOBAO_APP_SECRET:-}
       TAOBAO_SESSION: ${TAOBAO_SESSION:-}
+      QQ_BOT_ENABLED: ${QQ_BOT_ENABLED:-false}
+      QQ_BOT_APP_ID: ${QQ_BOT_APP_ID:-}
+      QQ_BOT_APP_SECRET: ${QQ_BOT_APP_SECRET:-}
     volumes:
       - ./data:/app/data
+      - ./config:/app/config:ro
     restart: unless-stopped
