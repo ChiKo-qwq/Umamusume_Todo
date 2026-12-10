@@ -174,10 +174,13 @@ function messageContext(payload) {
   if (!data || typeof data !== 'object' || typeof data.id !== 'string' || !data.id ||
       typeof data.content !== 'string' || data.content.length > 4096) return null;
   const kind = payload.t === 'GROUP_AT_MESSAGE_CREATE' ? 'group' : payload.t === 'C2C_MESSAGE_CREATE' ? 'c2c' : null;
-  const target = kind === 'group' ? data.group_openid : data.author?.user_openid;
+  const author = data.author && typeof data.author === 'object' && !Array.isArray(data.author) ? data.author : undefined;
+  const target = kind === 'group' ? data.group_openid : author?.user_openid;
   if (!kind || typeof target !== 'string' || !target || target.length > 256 || data.id.length > 256) return null;
+  const sender = kind === 'group' ? author?.member_openid : author?.user_openid;
+  const actorId = typeof sender === 'string' && sender.trim() && sender.length <= 256 ? sender : undefined;
   const text = kind === 'group' ? data.content.replace(/^(?:\s*<@!?[^>\s]{1,128}>\s*)+/, '').trim() : data.content.trim();
-  return { kind, target, messageId: data.id, text };
+  return { kind, target, messageId: data.id, actorId, text };
 }
 
 function createQqBotRouter({
@@ -244,7 +247,11 @@ function createQqBotRouter({
     // 先让出当前事件循环，给 ACK 的 socket 写入机会；渲染器可能同步占用 CPU。
     const work = new Promise((resolve) => setImmediate(resolve)).then(async () => {
       let result;
-      try { result = await handleCommand(context.text); } catch {
+      try {
+        result = await handleCommand(context.text, {
+          kind: context.kind, target: context.target, messageId: context.messageId, actorId: context.actorId,
+        });
+      } catch {
         logger.error('QQ 指令处理失败');
         result = { type: 'text', content: FAILURE_TEXT };
       }

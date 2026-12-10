@@ -7,6 +7,7 @@ const { createTaobaoClient, createTaobaoSync } = require('./taobao');
 const { loadBotConfig } = require('./bot-config');
 const { createBotSettingsStore } = require('./bot-settings');
 const { createCommandHandler } = require('./bot-commands');
+const { createGuessGame, isGuessGameCommand } = require('./guess-game');
 const { renderPngAsync } = require('./bot-images');
 const { createQqBotRouter } = require('./qq-bot');
 
@@ -41,6 +42,12 @@ function loadCharacters() {
 }
 let characters = loadCharacters();
 let charIds = new Set(characters.map((c) => c.id));
+let guessGame;
+try {
+  guessGame = createGuessGame({ file: path.join(DATA_DIR, 'guess-game.json'), getCharacters: () => characters });
+} catch {
+  console.error('❌ 猜马娘数据不可用，请检查数据文件或备份');
+}
 const taobaoSync = createTaobaoSync({ store: inventory, client: createTaobaoClient(), getCharacters: () => characters });
 
 // 状态：status[id] = 'doing' | 'done'（'none' 不存储）
@@ -149,6 +156,11 @@ app.use('/api/qq', createQqBotRouter({
     getConfig: () => {
       if (botSettingsError) throw botSettingsError;
       return botSettings.getConfig();
+    },
+    handleGame: (command, context) => {
+      if (!isGuessGameCommand(command)) return null;
+      if (!guessGame) return { type: 'text', content: '猜马娘数据暂时不可用，请联系管理员检查。' };
+      return guessGame.handle(command, context);
     },
     renderImage: (svg) => renderPngAsync(svg, {
       ...(process.env.QQ_BOT_FONT_PATH ? { fontFiles: [process.env.QQ_BOT_FONT_PATH] } : {}),

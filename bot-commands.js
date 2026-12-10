@@ -1,15 +1,18 @@
 const { SHOP_REPLY_PREFIX } = require('./bot-constants');
 
-function createCommandHandler({ getItems, getConfig, now = () => new Date(), renderImage } = {}) {
+function createCommandHandler({ getItems, getConfig, now = () => new Date(), renderImage, handleGame } = {}) {
   if (typeof getItems !== 'function' || typeof getConfig !== 'function' || typeof now !== 'function' ||
-      (renderImage !== undefined && typeof renderImage !== 'function')) {
+      (renderImage !== undefined && typeof renderImage !== 'function') ||
+      (handleGame !== undefined && typeof handleGame !== 'function')) {
     throw new TypeError('QQ 查询需要提供角色与配置读取函数');
   }
 
-  return async function handleCommand(text) {
+  return async function handleCommand(text, context) {
     if (typeof text !== 'string') return null;
     const command = text.normalize('NFKC').trim();
-    if (!['/御守角色', '/出摊计划', '/淘宝店铺'].includes(command)) return null;
+    if (!['/御守角色', '/出摊计划', '/淘宝店铺'].includes(command)) {
+      return handleGame ? handleGame(command, context) : null;
+    }
 
     if (command === '/淘宝店铺') {
       return { type: 'text', content: SHOP_REPLY_PREFIX + getConfig().shopUrl };
