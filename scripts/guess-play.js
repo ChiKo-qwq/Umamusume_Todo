@@ -17,7 +17,7 @@ function main() {
     getCharacters: () => JSON.parse(fs.readFileSync(path.join(root, 'characters.json'), 'utf8')),
   });
   const input = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' });
-  console.log('猜马娘本地试玩\n输入 /猜马娘、/提示、/猜 名称、/猜马娘排行；输入 exit 退出。');
+  console.log('猜马娘本地试玩（不限时）\n输入 /猜马娘、/提示、/猜 名称、/结束猜马娘、/猜马娘排行；输入 exit 退出。');
   input.on('line', (line) => {
     const command = line.trim();
     if (command === 'exit') { input.close(); return; }
@@ -26,7 +26,7 @@ function main() {
         const reply = game.handle(command, {
           kind: 'group', target: 'local-demo', actorId: 'local-player', messageId: crypto.randomUUID(),
         });
-        console.log(reply ? reply.content : '可用指令：/猜马娘、/提示、/猜 名称、/猜马娘排行');
+        console.log(reply ? reply.content : '可用指令：/猜马娘、/提示、/猜 名称、/结束猜马娘、/猜马娘排行');
       } catch (error) {
         console.error('试玩失败：' + error.message);
       }

@@ -180,3 +180,31 @@ test('群聊、其他群与单聊独立；无玩家身份不会建立游戏数�
   assert.match((await server.post('/猜马娘排行', privateContext)).content, /玩家1[^\n]*2分/);
   assert.match((await server.post('/猜马娘排行', common)).content, /玩家1[^\n]*3分/);
 });
+
+test('QQ 主动结束会揭晓且不加分，隔离其他群与单聊；跨重启重放结束消息不取消新局', async (t) => {
+  const w = world(t);
+  const first = await w.start();
+  const group = { target: 'ending-room', actorId: 'original-player' };
+  const otherGroup = { target: 'other-ending-room', actorId: 'other-player' };
+  const privateRoom = { kind: 'c2c', target: 'ending-room' };
+  for (const context of [group, otherGroup, privateRoom]) await first.post('/猜马娘', context);
+  const ending = { ...group, actorId: 'ending-player', messageId: 'manual-ending-event' };
+  const ended = await first.post('/结束猜马娘', ending);
+  assert.equal(ended.messages.length, 1);
+  assert.match(ended.content, /结束/);
+  assert.match(ended.content, /特别周/);
+  assert.doesNotMatch(ended.content, /答对了|\+\d+分/);
+  const savedRoom = JSON.parse(w.bytes()).rooms.find((room) => room.kind === 'group' && room.target === group.target);
+  assert.equal(savedRoom.round, null);
+  assert.ok(savedRoom.players.every(({ score, wins }) => score === 0 && wins === 0));
+  assert.match((await first.post('/结束猜马娘', group)).content, /没有进行中的/);
+  assert.match((await first.post('/猜 特别周', otherGroup)).content, /\+3分/);
+  assert.match((await first.post('/猜 Special Week', privateRoom)).content, /\+3分/);
+  await first.post('/猜马娘', group);
+  await first.stop();
+  const restarted = await w.start();
+  const beforeReplay = w.bytes();
+  assert.deepEqual((await restarted.post('/结束猜马娘', ending)).messages, []);
+  assert.equal(w.bytes(), beforeReplay);
+  assert.match((await restarted.post('/猜 特別週', group)).content, /\+3分，累计3分/);
+});

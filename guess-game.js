@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const ROUND_MS = 5 * 60 * 1000;
+const REPLAY_WINDOW_MS = 5 * 60 * 1000;
 const CACHE_MS = 60 * 60 * 1000;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_ROOMS = 200;
@@ -10,7 +10,7 @@ const MAX_PLAYERS = 500;
 const MAX_PROCESSED = 256;
 const MAX_SCORE = 1000000000;
 const NAME_FIELDS = ['chineseSimplified', 'chineseTraditional', 'japanese', 'english'];
-const HELP = '猜马娘\n/猜马娘：开始或查看本群当前题目\n/提示：增加提示，答对分数随提示减少\n/猜 名称：提交简中、繁中、日文或英文名\n/猜马娘排行：查看本群积分榜\n每题5分钟，6个不同错答后揭晓。答对可得3分，每次提示减1分，最低1分。';
+const HELP = '猜马娘\n/猜马娘：开始或查看本群当前题目\n/提示：增加提示，答对分数随提示减少\n/猜 名称：提交简中、繁中、日文或英文名\n/结束猜马娘：结束当前题目并公布答案，不计分\n/猜马娘排行：查看本群积分榜\n题目不限时，6个不同错答后揭晓。答对可得3分，每次提示减1分，最低1分。';
 
 function failure(message, cause) {
   const error = new Error(message, cause ? { cause } : undefined);
@@ -25,6 +25,7 @@ function parseCommand(text) {
   if (command === '/提示') return { action: 'hint' };
   if (command === '/猜马娘排行') return { action: 'rank' };
   if (command === '/猜马娘帮助') return { action: 'help' };
+  if (command === '/结束猜马娘') return { action: 'end' };
   const guess = /^\/猜(?:\s+([\s\S]*))?$/u.exec(command);
   return guess ? { action: 'guess', name: (guess[1] || '').trim() } : null;
 }
@@ -91,7 +92,7 @@ function validateState(value) {
       const round = room.round;
       const answer = character(round.answer);
       if (!fields(round, ['answer', 'startedAt', 'hints', 'guessedIds']) || !answer || !fields(round.answer, ['id', ...NAME_FIELDS]) ||
-          NAME_FIELDS.some((field) => round.answer[field] !== answer[field]) || !integer(round.startedAt, Number.MAX_SAFE_INTEGER - ROUND_MS) ||
+          NAME_FIELDS.some((field) => round.answer[field] !== answer[field]) || !integer(round.startedAt) ||
           !integer(round.hints, maximumHints(answer)) || !Array.isArray(round.guessedIds) || round.guessedIds.length > 5 ||
           round.guessedIds.some((id) => !identifier(id) || id.length > 128 || id === answer.id) ||
           new Set(round.guessedIds).size !== round.guessedIds.length) throw new Error('游戏题目格式无效');
@@ -116,7 +117,7 @@ function load(file) {
   }
 }
 
-function question(round, timestamp) {
+function question(round) {
   const name = Array.from(round.answer.chineseSimplified);
   const revealed = Math.max(0, round.hints - 1);
   const mask = name.map((letter, index) => index < revealed ? letter : '□').join('');
@@ -124,8 +125,8 @@ function question(round, timestamp) {
   return '猜马娘\n中文名：' + mask + '（' + name.length + '字）' +
     (round.hints ? '\n英文名各词首字母：' + initials : '') +
     '\n已用提示：' + round.hints + '/' + maximumHints(round.answer) + '，答对可得' + Math.max(1, 3 - round.hints) + '分' +
-    '\n剩余错答次数：' + (6 - round.guessedIds.length) + '，剩余时间：' + Math.max(1, Math.ceil((round.startedAt + ROUND_MS - timestamp) / 1000)) + '秒' +
-    '\n发送 /猜 名称 答题，或 /提示 获取提示。';
+    '\n剩余错答次数：' + (6 - round.guessedIds.length) +
+    '\n发送 /猜 名称 答题，/提示 获取提示，或 /结束猜马娘 揭晓答案。';
 }
 
 function candidates(getCharacters) {
@@ -171,7 +172,7 @@ function createGuessGame({ file, getCharacters, now = Date.now, randomInt = cryp
       }
       const rawTime = now();
       const timestamp = rawTime instanceof Date ? rawTime.getTime() : rawTime;
-      if (!integer(timestamp, Number.MAX_SAFE_INTEGER - ROUND_MS)) throw failure('猜马娘时钟暂时不可用');
+      if (!integer(timestamp)) throw failure('猜马娘时钟暂时不可用');
       const existing = state.rooms.find((room) => room.kind === context.kind && room.target === context.target);
       if (existing?.processed.some((message) => message.id === context.messageId && message.at > timestamp - CACHE_MS)) return null;
       const next = structuredClone(state);
@@ -187,12 +188,6 @@ function createGuessGame({ file, getCharacters, now = Date.now, randomInt = cryp
         player = { id: context.actorId, number: room.nextPlayerNumber++, score: 0, wins: 0 };
         room.players.push(player);
       }
-      let expired = '';
-      if (room.round && timestamp >= room.round.startedAt + ROUND_MS) {
-        expired = '上一题已超时，答案是：' + room.round.answer.chineseSimplified + '。\n';
-        room.previousAnswerId = room.round.answer.id;
-        room.round = null;
-      }
       let content;
       if (command.action === 'help') content = HELP;
       else if (command.action === 'rank') {
@@ -207,14 +202,20 @@ function createGuessGame({ file, getCharacters, now = Date.now, randomInt = cryp
           if (!integer(index, pool.length - 1)) throw failure('猜马娘选题暂时失败，请重试');
           room.round = { answer: pool[index], startedAt: timestamp, hints: 0, guessedIds: [] };
         }
-        content = question(room.round, timestamp);
+        content = question(room.round);
       } else if (command.action === 'guess' && (!command.name || command.name.length > 256)) content = '用法：/猜 角色名称，例如 /猜 特别周。';
       else if (!room.round) content = '当前没有进行中的题目。发送 /猜马娘 开始。';
+      else if (command.action === 'end') {
+        const answer = room.round.answer;
+        room.previousAnswerId = answer.id;
+        room.round = null;
+        content = '本题已主动结束。\n答案：' + answer.chineseSimplified + '\n本题不计分。\n发送 /猜马娘 开始下一题。';
+      }
       else if (command.action === 'hint') {
         if (room.round.hints < maximumHints(room.round.answer)) {
           room.round.hints++;
-          content = question(room.round, timestamp);
-        } else content = '提示已用完，不会揭开全部名字。\n' + question(room.round, timestamp);
+          content = question(room.round);
+        } else content = '提示已用完，不会揭开全部名字。\n' + question(room.round);
       } else {
         const answer = room.round.answer;
         const matches = (entry) => matchesName(entry, command.name);
@@ -240,12 +241,12 @@ function createGuessGame({ file, getCharacters, now = Date.now, randomInt = cryp
           }
         }
       }
-      content = expired + content + '\n你的编号：玩家' + player.number;
+      content += '\n你的编号：玩家' + player.number;
       if (Buffer.byteLength(content, 'utf8') > 1800) throw failure('猜马娘回复过长，请联系管理员');
       room.processed = room.processed.filter((message) => message.at > timestamp - CACHE_MS);
       if (room.processed.length >= MAX_PROCESSED) {
         // QQ 回调验签只接受五分钟内的事件；这个窗口中的消息不能被高频请求挤出缓存。
-        const evict = room.processed.findIndex((message) => message.at < timestamp - ROUND_MS);
+        const evict = room.processed.findIndex((message) => message.at < timestamp - REPLAY_WINDOW_MS);
         if (evict < 0) throw failure('猜马娘操作较多，请稍后重试');
         room.processed.splice(evict, 1);
       }

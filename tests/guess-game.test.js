@@ -34,10 +34,10 @@ function fixture(t, options = {}) {
 
 test('仅识别游戏命令，缺身份友好拒绝，不读角色或创建数据', (t) => {
   const f = fixture(t, { getCharacters: () => { throw new Error('不应读角色'); } });
-  for (const command of ['/猜马娘', ' ／提示 ', '/猜', '/猜 特别周', '/猜\nSpecial Week', '/猜马娘排行', '/猜马娘帮助']) {
+  for (const command of ['/猜马娘', ' ／提示 ', '/猜', '/猜 特别周', '/猜\nSpecial Week', '/猜马娘排行', '/猜马娘帮助', ' ／结束猜马娘 ']) {
     assert.equal(isGuessGameCommand(command), true, command);
   }
-  for (const command of [null, 1, '', '聊天', '/猜测', '/猜马娘 重新开', '/提示 多一些', '@机器人 /猜马娘']) {
+  for (const command of [null, 1, '', '聊天', '/猜测', '/猜马娘 重新开', '/提示 多一些', '/结束猜马娘 额外', '@机器人 /猜马娘']) {
     assert.equal(isGuessGameCommand(command), false);
     assert.equal(f.game.handle(command), null);
   }
@@ -169,27 +169,60 @@ test('同一轮两人抢答只给首个正确答案计分', async (t) => {
   assert.equal(f.read().rooms[0].players.reduce((sum, player) => sum + player.wins, 0), 1);
 });
 
-test('五分钟边界前仍可答题，恰好到期则揭晓且不计分，新开题顺带揭晓旧题', (t) => {
-  const before = fixture(t);
-  const start = before.time();
-  before.play('/猜马娘'); before.time(start + 299999);
-  assert.match(before.play('/猜 特别周').content, /\+3分/);
+test('题目没有时间限制，过五分钟或一天后重启仍保留同一局和提示并可正常计分', (t) => {
+  for (const elapsed of [300000, 24 * 60 * 60 * 1000]) {
+    const f = fixture(t);
+    const start = f.time();
+    const first = f.play('/猜马娘').content;
+    assert.doesNotMatch(first, /剩余时间|倒计时|每题5分钟|已超时/);
+    f.play('/提示');
+    const round = f.read().rooms[0].round;
+    f.time(start + elapsed);
+    f.reopen();
+    const resumed = f.play('/猜马娘').content;
+    assert.doesNotMatch(resumed, /剩余时间|倒计时|已超时|特别周/);
+    assert.deepEqual(f.read().rooms[0].round, round, '旧存档的开始时间不能导致题目过期或被替换');
+    assert.match(resumed, /答对可得2分/);
+    assert.match(f.play('/猜 特别周').content, /\+2分，累计2分/);
+  }
+});
 
-  const expired = fixture(t);
-  const time = expired.time();
-  expired.play('/猜马娘'); expired.time(time + 300000);
-  const response = expired.play('/猜 特别周').content;
-  assert.match(response, /已超时，答案是：特别周/);
-  assert.doesNotMatch(response, /答对了/);
-  assert.equal(expired.read().rooms[0].round, null);
-  assert.equal(expired.read().rooms[0].players[0].score, 0);
+test('任何本局玩家都可主动结束并揭晓，不加分；结束事件跨重启重放不能取消下一局', (t) => {
+  const f = fixture(t);
+  assert.match(f.play('/结束猜马娘').content, /没有进行中的/);
+  f.play('/猜马娘');
+  f.play('/猜 特别周');
+  f.play('/猜马娘');
+  const ending = { actorId: 'private-actor-b', messageId: 'manual-ending' };
+  const ended = f.play('/结束猜马娘', ending).content;
+  assert.match(ended, /结束/);
+  assert.match(ended, /黄金船/);
+  assert.doesNotMatch(ended, /答对了|\+\d+分|private-actor|group-a/);
+  let room = f.read().rooms[0];
+  assert.equal(room.round, null);
+  assert.equal(room.previousAnswerId, 'gold_ship');
+  assert.deepEqual(room.players.map(({ score, wins }) => ({ score, wins })), [{ score: 3, wins: 1 }, { score: 0, wins: 0 }]);
+  assert.match(f.play('/结束猜马娘').content, /没有进行中的/);
+  f.play('/猜马娘');
+  assert.equal(f.read().rooms[0].round.answer.id, 'special_week', '主动结束后下一题也应避免立刻重复答案');
+  f.reopen();
+  const bytes = fs.readFileSync(f.file, 'utf8');
+  assert.equal(f.play('/结束猜马娘', ending), null);
+  assert.equal(fs.readFileSync(f.file, 'utf8'), bytes);
+  assert.match(f.play('/猜 特别周').content, /\+3分，累计6分/);
+  room = f.read().rooms[0];
+  assert.equal(room.players[1].score, 0);
+});
 
-  const restart = fixture(t);
-  const restartTime = restart.time();
-  restart.play('/猜马娘'); restart.time(restartTime + 300000);
-  assert.match(restart.play('/猜马娘').content, /上一题已超时/);
-  assert.equal(restart.read().rooms[0].round.answer.id, 'gold_ship');
-  assert.equal(restart.read().rooms[0].round.startedAt, restart.time());
+test('主动结束只影响所在房间，不影响其他群或同目标的私聊', (t) => {
+  const f = fixture(t);
+  const otherGroup = { target: 'group-b' };
+  const privateRoom = { kind: 'c2c' };
+  for (const context of [{}, otherGroup, privateRoom]) f.play('/猜马娘', context);
+  f.play('/结束猜马娘', { actorId: 'private-actor-b' });
+  assert.match(f.play('/猜 特别周').content, /没有进行中的/);
+  assert.match(f.play('/猜 特别周', otherGroup).content, /\+3分/);
+  assert.match(f.play('/猜 特别周', privateRoom).content, /\+3分/);
 });
 
 test('题目和分数重启后保留，每日角色名单变动不影响当前题，旧消息跨局重放不写盘', (t) => {
