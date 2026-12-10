@@ -29,10 +29,10 @@ function fixture(t) {
   };
 }
 
-test('本地试玩顺序处理输入、按 exit 停止，通关得1分且总榜积分重启保留', (t) => {
+test('本地试玩顺序处理输入、按 exit 停止，重启续题通关不显示加分或玩家编号', (t) => {
   const f = fixture(t);
   const game = createEnglishGame({ file: f.file, getCharacters: () => [specialWeek], randomInt: () => 0 });
-  game.handle('/猜马娘', { kind: 'group', target: 'local-demo', actorId: 'local-player', messageId: 'seed-round' });
+  game.handle('/猜马娘', { kind: 'group', target: 'local-demo', messageId: 'seed-round' });
 
   const first = f.run('/猜字母 E\nexit\n/结束猜马娘\n');
   assert.equal(first.status, 0, first.stderr);
@@ -47,23 +47,26 @@ test('本地试玩顺序处理输入、按 exit 停止，通关得1分且总榜�
   assert.equal(second.stdout.match(/英文名：[^\r\n]+/u)?.[0], revealed);
   assert.match(second.stdout, /特别周/);
   assert.match(second.stdout, /Special Week/i);
-  assert.match(second.stdout, /\+1分/);
+  assert.doesNotMatch(second.stdout, /\+\s*\d+\s*分|玩家(?:编号|\s*\d+)/u);
 
+  const savedBefore = fs.readFileSync(f.file, 'utf8');
   const third = f.run('/排行榜\nexit\n');
   assert.equal(third.status, 0, third.stderr);
   assert.equal(third.stderr, '');
-  assert.match(third.stdout, /玩家\s*1[^\r\n]*1分/u);
-  assert.doesNotMatch(third.stdout, /local-player/);
-  assert.doesNotMatch(third.stdout, /翻页|第\s*\d+\s*\/\s*\d+\s*页|排行榜 2/u);
+  assert.match(third.stdout, /可用指令/);
+  assert.doesNotMatch(third.stdout, /排行榜|积分|玩家编号|总榜|TOP\s*10/u);
+  assert.equal(fs.readFileSync(f.file, 'utf8'), savedBefore);
 });
 
-test('本地试玩提示未知指令，帮助可用；无效启动参数以失败退出且不改动存档', (t) => {
+test('本地试玩帮助可用，旧排行榜不识别且不建档；无效启动参数失败且不改动存档', (t) => {
   const f = fixture(t);
-  const commands = f.run('/猜马娘帮助\n/不存在\nexit\n');
+  const commands = f.run('/猜马娘帮助\n/排行榜\n/不存在\nexit\n');
   assert.equal(commands.status, 0, commands.stderr);
   assert.equal(commands.stderr, '');
   assert.match(commands.stdout, /猜字母/);
   assert.match(commands.stdout, /可用指令/);
+  assert.doesNotMatch(commands.stdout, /排行榜|积分|玩家编号|总榜|TOP\s*10/u);
+  assert.equal(fs.existsSync(f.file), false);
 
   const savedBefore = fs.existsSync(f.file) ? fs.readFileSync(f.file, 'utf8') : null;
   for (const args of [['--data'], ['--unknown', f.file], ['--data', ''], ['--data', f.file, 'extra']]) {

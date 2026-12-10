@@ -177,10 +177,8 @@ function messageContext(payload) {
   const author = data.author && typeof data.author === 'object' && !Array.isArray(data.author) ? data.author : undefined;
   const target = kind === 'group' ? data.group_openid : author?.user_openid;
   if (!kind || typeof target !== 'string' || !target || target.length > 256 || data.id.length > 256) return null;
-  const sender = kind === 'group' ? author?.member_openid : author?.user_openid;
-  const actorId = typeof sender === 'string' && sender.trim() && sender.length <= 256 && !/[\u0000-\u001f\u007f]/.test(sender) ? sender : undefined;
   const text = kind === 'group' ? data.content.replace(/^(?:\s*<@!?[^>\s]{1,128}>\s*)+/, '').trim() : data.content.trim();
-  return { kind, target, messageId: data.id, actorId, text };
+  return { kind, target, messageId: data.id, text };
 }
 
 function createQqBotRouter({
@@ -249,7 +247,7 @@ function createQqBotRouter({
       let result;
       try {
         result = await handleCommand(context.text, {
-          kind: context.kind, target: context.target, messageId: context.messageId, actorId: context.actorId,
+          kind: context.kind, target: context.target, messageId: context.messageId,
         });
       } catch {
         logger.error('QQ 指令处理失败');

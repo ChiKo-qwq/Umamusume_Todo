@@ -65,16 +65,14 @@ async function fixture(t, file) {
   let nextMessage = 0;
   const url = `http://127.0.0.1:${server.address().port}/api/qq/webhook`;
   async function post(text, {
-    kind = 'group', target = 'group-1', messageId = 'message-' + (++nextMessage), actorId = 'member-1',
+    kind = 'group', target = 'group-1', messageId = 'message-' + (++nextMessage),
   } = {}) {
     const payload = {
       op: 0, t: kind === 'group' ? 'GROUP_AT_MESSAGE_CREATE' : 'C2C_MESSAGE_CREATE',
       d: {
         id: messageId,
         content: kind === 'group' ? '<@!123> ' + text : text,
-        ...(kind === 'group'
-          ? { group_openid: target, ...(actorId === null ? {} : { author: { member_openid: actorId } }) }
-          : { author: { user_openid: target } }),
+        ...(kind === 'group' ? { group_openid: target } : { author: { user_openid: target } }),
       },
     };
     const body = JSON.stringify(payload);
@@ -111,7 +109,7 @@ test('群聊英文挑战经真实验签路由完成开题、全部位置揭字�
   assert.doesNotMatch(content(opened), /Special Week|特别周/i);
   assert.equal(opened[0].url, 'https://api.bot.qq.com/v2/groups/group-1/messages');
   assert.equal(opened[0].body.msg_id, 'start');
-  assert.deepEqual(f.contexts[0], { kind: 'group', target: 'group-1', messageId: 'start', actorId: 'member-1' });
+  assert.deepEqual(f.contexts[0], { kind: 'group', target: 'group-1', messageId: 'start' });
 
   assert.match(content(await f.post(' ／猜字母 e ')), /_ _ E _ _ _ _   _ E E _/);
   const won = content(await f.post('/猜答案 special week'));
@@ -167,79 +165,41 @@ test('接入游戏后保留三条查询的图文链路，普通聊天与已移�
   }
 });
 
-test('全名通关加一分，总榜按相同平台标识累计，重投和重启不重复加分', async (t) => {
+test('积分和排行榜指令保持安静且不写存档，英文全名通关不再显示积分或玩家编号', async (t) => {
   const f = await fixture(t);
-  await f.post('/猜马娘', { actorId: 'member-red', messageId: 'score-start' });
-  await f.post('/猜字母 E', { actorId: 'member-blue', messageId: 'score-letter' });
-  await f.post('/猜字母 Z', { actorId: 'member-zero', messageId: 'score-wrong' });
-  const winner = content(await f.post('/猜答案 Special Week', { actorId: 'member-blue', messageId: 'score-win' }));
-  assert.match(winner, /玩家2/);
-  assert.match(winner, /\+1分/);
-
-  const ranking = content(await f.post('/排行榜', { actorId: 'member-red', messageId: 'rank-before' }));
-  assert.match(ranking, /玩家2[^\n]*1分[^\n]*答对1题/);
-  assert.match(ranking, /玩家1[^\n]*0分/);
-  assert.match(ranking, /玩家3[^\n]*0分/);
-  assert.equal((ranking.match(/^\d+\.\s*玩家\d+/gm) || []).length, 3);
-  assert.doesNotMatch(ranking, /member-red|member-blue|member-zero|group-1/);
-  assert.deepEqual(await f.post('/猜答案 Special Week', { actorId: 'member-blue', messageId: 'score-win' }), []);
-  assert.equal(content(await f.post('/排行榜', { actorId: 'member-red', messageId: 'rank-duplicate' })), ranking);
-
-  const restarted = await fixture(t, f.file);
-  assert.deepEqual(await restarted.post('/猜答案 Special Week', { actorId: 'member-blue', messageId: 'score-win' }), []);
-  assert.equal(content(await restarted.post('/排行榜', { actorId: 'member-red', messageId: 'rank-restart' })), ranking);
-  assert.equal(content(await restarted.post('/排行榜', { target: 'other-group', actorId: 'member-red', messageId: 'other-rank' })), ranking);
-
-  // 仅相同平台 actorId 合并；私聊目标本身就是 user_openid。
-  await restarted.post('/猜马娘', { kind: 'c2c', target: 'member-blue', messageId: 'private-start' });
-  await restarted.post('/猜答案 Special Week', { kind: 'c2c', target: 'member-blue', messageId: 'private-win' });
-  const privateRank = content(await restarted.post('/排行榜', { kind: 'c2c', target: 'member-blue', messageId: 'private-rank' }));
-  assert.match(privateRank, /玩家2[^\n]*2分[^\n]*答对2题/);
-  assert.match(privateRank, /玩家1[^\n]*0分/);
-  assert.match(privateRank, /玩家3[^\n]*0分/);
-  assert.doesNotMatch(privateRank, /玩家4|member-blue/);
-  assert.equal(content(await restarted.post('/排行榜', { actorId: 'member-blue', messageId: 'group-rank-final' })), privateRank);
-
-  await restarted.post('/猜马娘', { target: 'other-group', actorId: 'member-blue', messageId: 'second-group-start' });
-  await restarted.post('/猜答案 Special Week', { target: 'other-group', actorId: 'member-blue', messageId: 'second-group-win' });
-  assert.match(content(await restarted.post('/排行榜', { actorId: 'member-blue', messageId: 'merged-rank' })), /玩家2[^\n]*3分[^\n]*答对3题/);
-});
-
-test('揭开最后一个字母的玩家获得通关分，排行榜查看者不被登记为参与者', async (t) => {
-  const f = await fixture(t);
-  await f.post('/猜马娘', { actorId: 'starter' });
-  for (const letter of 'SPECIALW') await f.post('/猜字母 ' + letter, { actorId: 'letter-player' });
-  const winner = content(await f.post('/猜字母 K', { actorId: 'letter-player', messageId: 'last-letter' }));
-  assert.match(winner, /通关/);
-  assert.match(winner, /玩家2/);
-  assert.match(winner, /\+1分/);
-  const ranking = content(await f.post('/排行榜', { actorId: 'spectator' }));
-  assert.match(ranking, /玩家2[^\n]*1分/);
-  assert.match(ranking, /玩家1[^\n]*0分/);
-  assert.doesNotMatch(ranking, /玩家3|letter-player|spectator|starter/);
-});
-
-test('全局排行榜按积分选前十名，不取最先参与的十人，也不提供分页', async (t) => {
-  const f = await fixture(t);
-  assert.deepEqual(await f.post('/猜英语'), []);
-  for (let index = 1; index <= 23; index++) {
-    await f.post('/猜马娘', { actorId: 'participant-' + index });
-    await f.post(index >= 14 ? '/猜答案 Special Week' : '/结束猜马娘', { actorId: 'participant-' + index });
+  const removedCommands = ['/排行榜', '/排行榜 2', '/猜马娘排行', '/英语排行'];
+  for (const command of removedCommands) {
+    assert.deepEqual(await f.post(command), []);
+    assert.equal(fs.existsSync(f.file), false);
   }
-  const ranking = content(await f.post('/排行榜', { actorId: 'spectator' }));
-  const rows = [...ranking.matchAll(/^\d+\.\s*玩家(\d+)[^\n]*1分/gm)].map((match) => Number(match[1]));
-  assert.equal((ranking.match(/^\d+\.\s*玩家\d+/gm) || []).length, 10);
-  assert.deepEqual(rows, Array.from({ length: 10 }, (_, index) => index + 14));
-  assert.doesNotMatch(ranking, /participant-|spectator|玩家24/);
-  const usage = content(await f.post('/排行榜 2', { actorId: 'spectator' }));
-  assert.match(usage, /用法|不.*分页|无需.*页/);
-  assert.doesNotMatch(usage, /^\d+\.\s*玩家\d+/m);
+
+  await f.post('/猜马娘');
+  const before = fs.readFileSync(f.file, 'utf8');
+  for (const command of removedCommands) {
+    assert.deepEqual(await f.post(command), []);
+    assert.equal(fs.readFileSync(f.file, 'utf8'), before);
+  }
+  const won = content(await f.post('/猜答案 Special Week'));
+  assert.match(won, /Special Week/i);
+  assert.match(won, /通关|答对|成功/);
+  assert.doesNotMatch(won, /玩家\d+|积分|累计|排行榜|\+\d+分/);
+  const saved = JSON.parse(fs.readFileSync(f.file, 'utf8'));
+  assert.equal(Object.hasOwn(saved, 'players'), false);
+  assert.equal(Object.hasOwn(saved, 'standings'), false);
 });
 
-test('缺少群发送者身份时游戏不扣体力，已有店铺查询仍可回复', async (t) => {
+test('无群作者信息也能猜字母并通关，最后字母揭晓仅公布答案', async (t) => {
   const f = await fixture(t);
-  await f.post('/猜马娘');
-  assert.match(content(await f.post('/猜字母 Z', { actorId: null })), /无法确认|身份/);
-  assert.match(content(await f.post('/猜马娘')), /6\/6/);
-  assert.match(content(await f.post('/淘宝店铺', { actorId: null })), /https:\/\/example.com\/shop/);
+  const opened = content(await f.post('/猜马娘'));
+  assert.match(opened, /6\/6/);
+  assert.doesNotMatch(opened, /玩家\d+|积分|排行榜/);
+  assert.match(content(await f.post('/猜字母 Z')), /5\/6/);
+  for (const letter of 'SPECIALW') await f.post('/猜字母 ' + letter);
+  const won = content(await f.post('/猜字母 K', { messageId: 'last-letter' }));
+  assert.match(won, /通关/);
+  assert.match(won, /Special Week/i);
+  assert.doesNotMatch(won, /玩家\d+|积分|累计|排行榜|\+\d+分/);
+  assert.deepEqual(await f.post('/猜字母 K', { messageId: 'last-letter' }), []);
+  assert.match(content(await f.post('/猜字母 A')), /没有|未开始|先.*猜马娘|进行中/);
+  assert.match(content(await f.post('/淘宝店铺')), /https:\/\/example.com\/shop/);
 });

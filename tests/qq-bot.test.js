@@ -432,14 +432,13 @@ test('图文发送中途失败时错误提示使用下一个序号，不与已�
   }
 });
 
-test('群聊和私聊透传真正的玩家身份，业务修改上下文不会改变回复目标和消息 ID', async (t) => {
+test('群聊和私聊只传房间与消息上下文，业务修改副本不会改变回复目标和消息 ID', async (t) => {
   const received = [];
   const f = await fixture(t, {
     handleCommand: async (text, context) => {
       received.push({ text, context: { ...context } });
       context.target = 'changed-target';
       context.messageId = 'changed-message';
-      context.actorId = 'changed-actor';
       return textReply;
     },
   });
@@ -448,13 +447,13 @@ test('群聊和私聊透传真正的玩家身份，业务修改上下文不会�
   await f.post(JSON.stringify(group));
   const privateMessage = event({
     t: 'C2C_MESSAGE_CREATE',
-    d: { id: 'private-message', content: '/排行榜', author: { user_openid: 'private-user', member_openid: 'wrong-group-field' } },
+    d: { id: 'private-message', content: '/猜马娘', author: { user_openid: 'private-user', member_openid: 'wrong-group-field' } },
   });
   await f.post(JSON.stringify(privateMessage));
   await f.router.whenIdle();
   assert.deepEqual(received, [
-    { text: '/御守角色', context: { kind: 'group', target: 'group-openid', messageId: 'message-1', actorId: 'group-member' } },
-    { text: '/排行榜', context: { kind: 'c2c', target: 'private-user', messageId: 'private-message', actorId: 'private-user' } },
+    { text: '/御守角色', context: { kind: 'group', target: 'group-openid', messageId: 'message-1' } },
+    { text: '/猜马娘', context: { kind: 'c2c', target: 'private-user', messageId: 'private-message' } },
   ]);
   const replies = f.calls.filter((call) => call.url.endsWith('/messages'));
   assert.equal(replies[0].url, 'https://api.bot.qq.com/v2/groups/group-openid/messages');
@@ -463,7 +462,7 @@ test('群聊和私聊透传真正的玩家身份，业务修改上下文不会�
   assert.equal(replies[1].body.msg_id, 'private-message');
 });
 
-test('缺失或无效群发送者身份不会伪造玩家，也不影响原有查询回复', async (t) => {
+test('群聊不依赖发送者身份，缺失或无效 author 不影响原有查询回复', async (t) => {
   const received = [];
   const f = await fixture(t, {
     handleCommand: async (text, context) => { received.push({ ...context }); return textReply; },
@@ -480,7 +479,7 @@ test('缺失或无效群发送者身份不会伪造玩家，也不影响原有�
     await f.post(JSON.stringify(payload));
     await f.router.whenIdle();
     assert.deepEqual(received[index], {
-      kind: 'group', target: 'group-openid', messageId: payload.d.id, actorId: undefined,
+      kind: 'group', target: 'group-openid', messageId: payload.d.id,
     });
   }
   const replies = f.calls.filter((call) => call.url.endsWith('/messages'));
@@ -495,7 +494,7 @@ test('私聊 author 必须为对象且含 user_openid，无效作者结构不执
   for (const [index, author] of [undefined, null, [], 'not-author', {}, { member_openid: 'wrong-field' }].entries()) {
     const payload = event({
       t: 'C2C_MESSAGE_CREATE',
-      d: { id: 'invalid-private-' + index, content: '/排行榜', author },
+      d: { id: 'invalid-private-' + index, content: '/猜马娘', author },
     });
     await f.post(JSON.stringify(payload));
   }
