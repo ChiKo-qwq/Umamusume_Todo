@@ -6,9 +6,9 @@
   "scripts": {
     "start": "node server.js",
     "test:inventory": "node --test tests/inventory.test.js",
-    "test:qq": "node --test tests/bot-commands.test.js tests/bot-settings.test.js tests/bot-admin.test.js tests/bot-images.test.js tests/bot-integration.test.js tests/qq-bot.test.js tests/guess-game.test.js tests/guess-integration.test.js",
-    "test:guess": "node --test tests/guess-game.test.js tests/guess-integration.test.js",
-    "guess:play": "node scripts/guess-play.js",
+    "test:qq": "node --test tests/bot-commands.test.js tests/bot-settings.test.js tests/bot-admin.test.js tests/bot-images.test.js tests/bot-integration.test.js tests/qq-bot.test.js tests/english-game.test.js tests/english-integration.test.js tests/english-play.test.js",
+    "test:english": "node --test tests/english-game.test.js tests/english-integration.test.js tests/english-play.test.js",
+    "english:play": "node scripts/english-play.js",
     "qq:preview": "node scripts/qq-preview.js"
   },
   "engines": {

@@ -178,7 +178,7 @@ function messageContext(payload) {
   const target = kind === 'group' ? data.group_openid : author?.user_openid;
   if (!kind || typeof target !== 'string' || !target || target.length > 256 || data.id.length > 256) return null;
   const sender = kind === 'group' ? author?.member_openid : author?.user_openid;
-  const actorId = typeof sender === 'string' && sender.trim() && sender.length <= 256 ? sender : undefined;
+  const actorId = typeof sender === 'string' && sender.trim() && sender.length <= 256 && !/[\u0000-\u001f\u007f]/.test(sender) ? sender : undefined;
   const text = kind === 'group' ? data.content.replace(/^(?:\s*<@!?[^>\s]{1,128}>\s*)+/, '').trim() : data.content.trim();
   return { kind, target, messageId: data.id, actorId, text };
 }
