@@ -1,4 +1,5 @@
 const { SHOP_REPLY_PREFIX } = require('./bot-constants');
+const ABOUT_REPLY = 'bot作者：Chiko1020060912\nbot所属社团：URA守札社790740680\n欢迎大家扩列&加入社团群！';
 
 function createCommandHandler({ getItems, getConfig, now = () => new Date(), renderImage, handleGame } = {}) {
   if (typeof getItems !== 'function' || typeof getConfig !== 'function' || typeof now !== 'function' ||
@@ -10,6 +11,7 @@ function createCommandHandler({ getItems, getConfig, now = () => new Date(), ren
   return async function handleCommand(text, context) {
     if (typeof text !== 'string') return null;
     const command = text.normalize('NFKC').trim();
+    if (command === '/关于本bot') return { type: 'text', content: ABOUT_REPLY };
     if (!['/御守角色', '/出摊计划', '/淘宝店铺'].includes(command)) {
       return handleGame ? handleGame(command, context) : null;
     }

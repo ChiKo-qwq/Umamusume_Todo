@@ -1,4 +1,4 @@
-// 仅预览三个 QQ 指令，不启动服务器、不改清单或库存、不调用 QQ / 淘宝接口。
+// 预览 QQ 查询指令，不启动服务器、不改清单或库存、不调用 QQ / 淘宝接口。
 const fs = require('node:fs');
 const path = require('node:path');
 const { createCommandHandler } = require('../bot-commands');
@@ -45,7 +45,7 @@ async function main() {
     output = path.resolve(args[1]);
   }
   const result = await createLocalHandler()(command);
-  if (!result) throw new Error('可用指令：/御守角色、/出摊计划、/淘宝店铺');
+  if (!result) throw new Error('可用指令：/御守角色、/出摊计划、/淘宝店铺、/关于本bot');
   if (result.type === 'text') {
     console.log(result.content);
     return;
