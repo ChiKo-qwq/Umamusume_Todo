@@ -45,27 +45,72 @@ test('帮助不读名单或写存档；缺少房间上下文不会串到默认�
   assert.equal(fs.existsSync(f.file), false);
 });
 
-test('初始遮罩逐字间隔、单词三空格、标注字母数；查看不会换题或读新名单', (t) => {
+test('初始免费揭开一种字母，保留字母间距与字数；查看不会换题或重抽提示', (t) => {
   let selections = 0;
   const f = fixture(t, { randomInt: () => { selections++; return 0; } });
   const start = f.play('/猜马娘');
   assert.equal(start.type, 'text');
-  assert.match(start.content, /英文名：_ _ _ _ _ _ _   _ _ _ _\n字母数：7 \+ 4/);
+  assert.match(start.content, /英文名：S _ _ _ _ _ _   _ _ _ _\n字母数：7 \+ 4/);
   assert.match(start.content, /♥♥♥♥♥♥（6\/6）/);
   assert.doesNotMatch(start.content, /Special Week|特别周/);
   assert.deepEqual(f.play('/猜马娘'), start);
-  assert.equal(selections, 1);
+  assert.equal(selections, 2);
+  assert.deepEqual(f.read().rooms[0].round.letters, ['S']);
   assert.equal(f.read().rooms.length, 1);
+});
+
+test('从不同字母中随机选择一种，重复字母全部显示且不耗体力，重启保持提示', (t) => {
+  const bounds = [];
+  const f = fixture(t, { randomInt: (maximum) => {
+    bounds.push(maximum);
+    return bounds.length === 1 ? 0 : 2;
+  } });
+  const start = f.play('/猜马娘');
+  assert.deepEqual(bounds, [2, 9]);
+  assert.match(start.content, /_ _ E _ _ _ _   _ E E _/);
+  assert.match(start.content, /（6\/6）/);
+  assert.deepEqual(f.read().rooms[0].round.letters, ['E']);
+  assert.match(f.play('/猜字母 e').content, /已经猜过.*不扣体力/);
+  f.config.randomInt = () => { throw new Error('已有题目不应再次抽签'); };
+  f.restart();
+  assert.deepEqual(f.play('/猜马娘'), start);
+  assert.deepEqual(bounds, [2, 9]);
+});
+
+test('旧题无开局字母也按原进度继续，只有新开局才自动揭字', (t) => {
+  const f = fixture(t);
+  f.play('/猜马娘');
+  const legacy = f.read();
+  legacy.rooms[0].round.letters = [];
+  fs.writeFileSync(f.file, JSON.stringify(legacy));
+  f.config.randomInt = () => { throw new Error('旧题不能重抽'); };
+  f.restart();
+  assert.match(f.play('/猜马娘').content, /_ _ _ _ _ _ _   _ _ _ _/);
+  assert.deepEqual(f.read().rooms[0].round.letters, []);
+});
+
+test('随机揭字越界不会保存半成品题目，跳过仅有一种字母的候选避免开局全部揭晓', (t) => {
+  for (const invalid of [-1, 9, 0.5, NaN]) {
+    let draws = 0;
+    const f = fixture(t, { randomInt: () => ++draws === 1 ? 0 : invalid });
+    assert.throws(() => f.play('/猜马娘'), /开局揭字暂时失败/);
+    assert.equal(fs.existsSync(f.file), false);
+  }
+  const f = fixture(t, { getCharacters: () => [{ english: 'A A-A', chineseSimplified: '示例' }, specialWeek] });
+  assert.match(f.play('/猜马娘').content, /S _ _ _ _ _ _   _ _ _ _/);
+  const single = fixture(t, { getCharacters: () => [{ english: 'A A-A', chineseSimplified: '示例' }] });
+  assert.throws(() => single.play('/猜马娘'), /没有可用的马娘英文名/);
+  assert.equal(fs.existsSync(single.file), false);
 });
 
 test('忽略字母大小写并揭开全部位置，正确字母不扣；重复猜测不扣', (t) => {
   const f = fixture(t);
   f.play('/猜马娘');
   const guessed = f.play('／猜字母 ｅ');
-  assert.match(guessed.content, /_ _ E _ _ _ _   _ E E _/);
+  assert.match(guessed.content, /S _ E _ _ _ _   _ E E _/);
   assert.match(guessed.content, /（6\/6）/);
   assert.match(f.play('/猜字母 E').content, /已经猜过.*不扣体力/);
-  assert.deepEqual(f.read().rooms[0].round.letters, ['E']);
+  assert.deepEqual(f.read().rooms[0].round.letters, ['S', 'E']);
   assert.match(f.play('/猜字母 Z').content, /（5\/6）/);
   assert.match(f.play('/猜字母 z').content, /已经猜过.*不扣体力/);
   assert.match(f.play('/猜马娘').content, /（5\/6）/);
@@ -113,7 +158,7 @@ test('字母全部揭开自动通关；忽略大小写和空格的全名也能�
 test('句点、撇号和连字符直接展示，全名可忽略这些英文标点', (t) => {
   const f = fixture(t, { getCharacters: () => [{ english: "Mr. C.B.-O'X", chineseSimplified: '示例' }] });
   const start = f.play('/猜马娘');
-  assert.match(start.content, /英文名：_ _ \.   _ \. _ \. - _ ' _/);
+  assert.match(start.content, /英文名：M _ \.   _ \. _ \. - _ ' _/);
   assert.match(start.content, /字母数：2 \+ 4/);
   assert.match(f.play('/猜答案 mr cb ox').content, /通关/);
 });
@@ -144,7 +189,7 @@ test('重启后按快照续题；重复回调不扣第二次体力，也不影�
   f.restart();
   assert.equal(f.play('/猜马娘', start), null);
   assert.equal(f.play('/猜字母 Z', wrong), null);
-  assert.match(f.play('/猜马娘').content, /_ _ E _ _ _ _   _ E E _/);
+  assert.match(f.play('/猜马娘').content, /S _ E _ _ _ _   _ E E _/);
   assert.match(f.play('/猜马娘').content, /（5\/6）/);
   assert.match(f.play('/猜答案 Special Week', win).content, /通关/);
   f.play('/猜马娘');
@@ -280,7 +325,7 @@ test('兼容旧v1/v2/v3存档续题和去重，已有积分字段原样保留但
     f.restart();
     assert.equal(f.play('/猜字母 E', { messageId: 'legacy-letter' }), null);
     const resumed = f.play('/猜马娘');
-    assert.match(resumed.content, /_ _ E _ _ _ _   _ E E _/);
+    assert.match(resumed.content, /S _ E _ _ _ _   _ E E _/);
     assert.doesNotMatch(resumed.content, /private-legacy-user|玩家\d+|积分|累计/);
     assert.deepEqual(f.read().rooms, snapshot.rooms);
     const won = f.play('/猜答案 Special Week');

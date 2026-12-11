@@ -7,7 +7,7 @@ const MAX_ROOMS = 1000;
 const MAX_SEEN = 10000;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const SEEN_TTL = 24 * 60 * 60 * 1000;
-const HELP = '马娘英文名挑战\n/猜马娘：开始或查看当前题目\n/猜字母 E：猜一个英文字母，猜中后揭开所有位置\n/猜答案 Special Week：直接猜英文全名\n/结束猜马娘：结束并公布答案\n\n每题6格体力，错误字母或错误英文全名各扣1格；重复猜测和无效输入不扣。猜对全名或揭开所有字母即通关。忽略大小写和全名中的空格、英文标点。字母间空一格，单词间空三格。每群共用一题，单聊题目独立，不限时。';
+const HELP = '马娘英文名挑战\n/猜马娘：开始或查看当前题目\n/猜字母 E：猜一个英文字母，猜中后揭开所有位置\n/猜答案 Special Week：直接猜英文全名\n/结束猜马娘：结束并公布答案\n\n开局随机赠送一种名字中存在的字母，揭开全部相同位置，不扣体力。每题6格体力，错误字母或错误英文全名各扣1格；重复猜测和无效输入不扣。猜对全名或揭开所有字母即通关。忽略大小写和全名中的空格、英文标点。字母间空一格，单词间空三格。每群共用一题，单聊题目独立，不限时。';
 
 function failure(message, cause) {
   const error = new Error(message, { cause });
@@ -96,7 +96,7 @@ function candidates(getCharacters) {
   const pool = new Map();
   for (const character of source) {
     const english = englishName(character?.english);
-    if (!english) continue;
+    if (!english || new Set(answerKey(english)).size < 2) continue;
     const chinese = character.chineseSimplified;
     const chineseSimplified = typeof chinese === 'string' && Buffer.byteLength(chinese, 'utf8') <= 120 && !/[\u0000-\u001f\u007f]/.test(chinese) ? chinese.trim() : '';
     pool.set(answerKey(english), { english, chineseSimplified });
@@ -170,7 +170,10 @@ function createEnglishGame({ file, getCharacters, randomInt = crypto.randomInt, 
           if (!pool.length) throw failure('暂时没有可用的马娘英文名，请联系管理员');
           const index = randomInt(pool.length);
           if (!Number.isSafeInteger(index) || index < 0 || index >= pool.length) throw failure('猜英语选题暂时失败，请重试');
-          room = { kind: context.kind, target: context.target, round: { answer: pool[index], letters: [], wrongAnswers: [] } };
+          const letters = [...new Set(answerKey(pool[index].english))];
+          const letterIndex = randomInt(letters.length);
+          if (!Number.isSafeInteger(letterIndex) || letterIndex < 0 || letterIndex >= letters.length) throw failure('猜英语开局揭字暂时失败，请重试');
+          room = { kind: context.kind, target: context.target, round: { answer: pool[index], letters: [letters[letterIndex]], wrongAnswers: [] } };
           next.rooms.push(room);
         }
         content = display(room.round);

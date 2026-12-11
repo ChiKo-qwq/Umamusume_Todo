@@ -29,15 +29,18 @@ function fixture(t) {
   };
 }
 
-test('本地试玩顺序处理输入、按 exit 停止，重启续题通关不显示加分或玩家编号', (t) => {
+test('本地试玩按 exit 停止，查看及重启保留开局随机提示，续题通关无加分或编号', (t) => {
   const f = fixture(t);
   const game = createEnglishGame({ file: f.file, getCharacters: () => [specialWeek], randomInt: () => 0 });
-  game.handle('/猜马娘', { kind: 'group', target: 'local-demo', messageId: 'seed-round' });
+  const opened = game.handle('/猜马娘', { kind: 'group', target: 'local-demo', messageId: 'seed-round' });
+  const openingMask = '英文名：S _ _ _ _ _ _   _ _ _ _';
+  assert.ok(opened.content.includes(openingMask), opened.content);
 
-  const first = f.run('/猜字母 E\nexit\n/结束猜马娘\n');
+  const first = f.run('/猜马娘\n/猜字母 E\nexit\n/结束猜马娘\n');
   assert.equal(first.status, 0, first.stderr);
   assert.equal(first.stderr, '');
-  const revealed = '英文名：_ _ E _ _ _ _   _ E E _';
+  assert.equal(first.stdout.match(/英文名：[^\r\n]+/u)?.[0], openingMask);
+  const revealed = '英文名：S _ E _ _ _ _   _ E E _';
   assert.ok(first.stdout.includes(revealed), first.stdout);
   assert.doesNotMatch(first.stdout, /特别周/);
 

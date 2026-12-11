@@ -23,10 +23,10 @@ function response(data) {
   return { ok: true, status: 200, json: async () => data };
 }
 
-async function fixture(t, file) {
+async function fixture(t, file, randomInt = () => 0) {
   const directory = file ? null : fs.mkdtempSync(path.join(os.tmpdir(), 'uma-english-qq-'));
   file ||= path.join(directory, 'data', 'english-game.json');
-  const game = createEnglishGame({ file, getCharacters: () => characters, randomInt: () => 0, now: () => instant });
+  const game = createEnglishGame({ file, getCharacters: () => characters, randomInt, now: () => instant });
   const contexts = [];
   const calls = [];
   const logs = [];
@@ -102,16 +102,29 @@ function content(messages) {
   return messages[0].body.content;
 }
 
-test('群聊英文挑战经真实验签路由完成开题、全部位置揭字和全名通关', async (t) => {
-  const f = await fixture(t);
+test('群聊开场免费揭一种字母，查看与重复猜不重抽，后续全部位置揭字并可全名通关', async (t) => {
+  let draws = 0;
+  const f = await fixture(t, undefined, () => { draws++; return 0; });
   const opened = await f.post('/猜马娘', { messageId: 'start' });
-  assert.match(content(opened), /_ _ _ _ _ _ _   _ _ _ _/);
+  assert.match(content(opened), /S _ _ _ _ _ _   _ _ _ _/);
+  assert.match(content(opened), /6\/6/);
   assert.doesNotMatch(content(opened), /Special Week|特别周/i);
   assert.equal(opened[0].url, 'https://api.bot.qq.com/v2/groups/group-1/messages');
   assert.equal(opened[0].body.msg_id, 'start');
   assert.deepEqual(f.contexts[0], { kind: 'group', target: 'group-1', messageId: 'start' });
 
-  assert.match(content(await f.post(' ／猜字母 e ')), /_ _ E _ _ _ _   _ E E _/);
+  const drawsAtStart = draws;
+  assert.ok(drawsAtStart > 0);
+  const repeated = content(await f.post('/猜字母 s'));
+  assert.match(repeated, /S _ _ _ _ _ _   _ _ _ _/);
+  assert.match(repeated, /6\/6/);
+  assert.match(repeated, /已经|已.*揭|已.*猜|不扣体力/);
+  const existing = content(await f.post('/猜马娘'));
+  assert.match(existing, /S _ _ _ _ _ _   _ _ _ _/);
+  assert.match(existing, /6\/6/);
+  assert.equal(draws, drawsAtStart);
+
+  assert.match(content(await f.post(' ／猜字母 e ')), /S _ E _ _ _ _   _ E E _/);
   const won = content(await f.post('/猜答案 special week'));
   assert.match(won, /Special Week/i);
   assert.match(won, /通关|答对|成功/);
@@ -122,28 +135,33 @@ test('群共享已猜字母，不同群和同名目标的私聊房间互不影�
   const f = await fixture(t);
   await f.post('/猜马娘', { target: 'same-target' });
   await f.post('/猜字母 E', { target: 'same-target' });
-  assert.match(content(await f.post('/猜马娘', { target: 'same-target' })), /_ _ E _ _ _ _   _ E E _/);
-  assert.match(content(await f.post('/猜马娘', { target: 'other-group' })), /_ _ _ _ _ _ _   _ _ _ _/);
+  assert.match(content(await f.post('/猜马娘', { target: 'same-target' })), /S _ E _ _ _ _   _ E E _/);
+  assert.match(content(await f.post('/猜马娘', { target: 'other-group' })), /S _ _ _ _ _ _   _ _ _ _/);
   const privateOpened = await f.post('/猜马娘', { kind: 'c2c', target: 'same-target' });
-  assert.match(content(privateOpened), /_ _ _ _ _ _ _   _ _ _ _/);
+  assert.match(content(privateOpened), /S _ _ _ _ _ _   _ _ _ _/);
   assert.equal(privateOpened[0].url, 'https://api.bot.qq.com/v2/users/same-target/messages');
 
   assert.match(content(await f.post('/结束猜马娘', { target: 'same-target' })), /Special Week/i);
-  assert.match(content(await f.post('/猜马娘', { kind: 'c2c', target: 'same-target' })), /_ _ _ _ _ _ _   _ _ _ _/);
-  assert.match(content(await f.post('/猜马娘', { target: 'other-group' })), /_ _ _ _ _ _ _   _ _ _ _/);
+  assert.match(content(await f.post('/猜马娘', { kind: 'c2c', target: 'same-target' })), /S _ _ _ _ _ _   _ _ _ _/);
+  assert.match(content(await f.post('/猜马娘', { target: 'other-group' })), /S _ _ _ _ _ _   _ _ _ _/);
 });
 
-test('QQ 重复事件不重复扣体力，重建处理器后仍继续原题并拒绝旧消息重放', async (t) => {
+test('QQ 重复事件不重复扣体力，重启保留开场字母且不额外揭字，并拒绝旧消息重放', async (t) => {
   const f = await fixture(t);
   await f.post('/猜马娘', { messageId: 'first-start' });
   const wrong = await f.post('/猜字母 Z', { messageId: 'wrong-z' });
   assert.equal(wrong.length, 1);
   assert.deepEqual(await f.post('/猜字母 Z', { messageId: 'wrong-z' }), []);
   const before = content(await f.post('/猜马娘', { messageId: 'before-restart' }));
-  const restarted = await fixture(t, f.file);
+  assert.match(before, /S _ _ _ _ _ _   _ _ _ _/);
+  assert.match(before, /5\/6/);
+  const restarted = await fixture(t, f.file, () => { throw new Error('继续已有题目不应重抽字母或角色'); });
   assert.deepEqual(await restarted.post('/猜字母 Z', { messageId: 'wrong-z' }), []);
   const after = content(await restarted.post('/猜马娘', { messageId: 'after-restart' }));
   assert.equal(after, before);
+  const repeated = content(await restarted.post('/猜字母 S', { messageId: 'initial-letter-after-restart' }));
+  assert.match(repeated, /S _ _ _ _ _ _   _ _ _ _/);
+  assert.match(repeated, /5\/6/);
   assert.match(content(await restarted.post('/猜答案 Special Week', { messageId: 'win-after-restart' })), /Special Week/i);
 });
 
