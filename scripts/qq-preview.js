@@ -45,7 +45,7 @@ async function main() {
     output = path.resolve(args[1]);
   }
   const result = await createLocalHandler()(command);
-  if (!result) throw new Error('可用指令：/御守角色、/出摊计划、/淘宝店铺、/关于本bot');
+  if (!result) throw new Error('可用指令：/御守角色、/出摊计划、/淘宝店铺、/关于bot');
   if (result.type === 'text') {
     console.log(result.content);
     return;
