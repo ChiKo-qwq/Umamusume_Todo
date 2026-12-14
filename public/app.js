@@ -16,7 +16,7 @@
   const syncStatusEl = document.getElementById('sync-status');
   const statusFiltersEl = document.getElementById('status-filters');
 
-  const state = { items: [], version: -1, search: '', filter: 'all' };
+  const state = { items: [], version: -1, translationRevision: -1, search: '', filter: 'all' };
   let unlocked = false;
   let password = '';
 
@@ -80,6 +80,7 @@
     const data = await res.json();
     state.items = data.items;
     state.version = data.version;
+    state.translationRevision = data.translationRevision;
     render();
   }
 
@@ -88,9 +89,10 @@
       const res = await fetch('/api/items');
       const data = await res.json();
       syncStatusEl.textContent = unlocked ? '已同步 · 可修改' : '已同步';
-      if (data.version !== state.version) {
+      if (data.version !== state.version || data.translationRevision !== state.translationRevision || JSON.stringify(data.items) !== JSON.stringify(state.items)) {
         state.items = data.items;
         state.version = data.version;
+        state.translationRevision = data.translationRevision;
         render();
       }
     } catch (e) {

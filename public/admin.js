@@ -5,10 +5,11 @@
   const statuses = { none: '未制作', doing: '制作中', done: '已制作' };
   const state = {
     password: '', unlocked: false, session: 0, view: 'characters', loginBusy: false,
-    items: [], version: -1, itemsLoaded: false, signature: '', filter: 'all', search: '',
+    items: [], version: -1, itemsLoaded: false, signature: '', filter: 'all', search: '', missingTranslations: false,
     pending: new Map(), failures: new Map(), writeEpoch: 0, polling: false,
     baseline: null, draft: null, settingsError: false, loadingSettings: false,
     saving: false, conflict: false, editor: null, pausedEditor: null, toastTimer: null,
+    translationEditor: null, pausedTranslationEditor: null,
   };
   const collator = new Intl.Collator('zh-Hans-CN-u-co-pinyin');
   const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -52,8 +53,14 @@
         413: '配置内容过大，请减少出摊计划或缩短文字后重试。',
         503: '服务器暂时无法读取或保存配置，请稍后重试。',
       };
+      if (url.startsWith('/api/admin/translations')) Object.assign(messages, {
+        400: '译名格式无效，请填写最多 100 字且不含换行或控制字符的文字。',
+        409: '译名已有更新，请重新载入最新译名后核对。',
+        413: '译名内容过大，请缩短文字后重试。',
+        503: '服务器暂时无法读取或保存译名，请稍后重试。',
+      });
       const safeValidation = response.status === 400 && typeof data?.error === 'string' && data.error.startsWith('QQ 机器人配置无效：') ? data.error.slice('QQ 机器人配置无效：'.length) : '';
-      throw Object.assign(new Error(safeValidation || messages[response.status] || '服务器暂时无法完成请求，请稍后重试。'), { status: response.status });
+      throw Object.assign(new Error(safeValidation || messages[response.status] || '服务器暂时无法完成请求，请稍后重试。'), { status: response.status, current: data?.current });
     }
     if (!data || typeof data !== 'object') throw new Error('服务器返回内容异常，请稍后重试。');
     return data;
@@ -69,6 +76,12 @@
     if (!reset && state.editor) state.pausedEditor = { ...state.editor, fields: editorValue() };
     if ($('event-dialog').open) $('event-dialog').close();
     state.editor = null;
+    if (!reset && state.translationEditor) state.pausedTranslationEditor = {
+      id: state.translationEditor.id, value: $('translation-name').value,
+      initial: state.translationEditor.initial,
+    };
+    if ($('translation-dialog').open) $('translation-dialog').close();
+    state.translationEditor = null;
     if (reset) {
       state.baseline = null;
       state.draft = null;
@@ -79,6 +92,7 @@
       state.conflict = false;
       state.failures.clear();
       state.pausedEditor = null;
+      state.pausedTranslationEditor = null;
     }
     $('admin-screen').hidden = true;
     $('login-screen').hidden = false;
@@ -106,20 +120,34 @@
     renderSavebar();
   }
   function itemName(item) { return item.chineseSimplified || item.chineseTraditional || item.japanese || item.english || '未命名角色'; }
+  function translationSource(item) {
+    return item.chineseSimplifiedSource || (!item.chineseSimplified ? 'missing' : /[（(]繁[）)]$/.test(item.chineseSimplified) ? 'traditional' : 'automatic');
+  }
+  function missingTranslation(item) { return ['traditional', 'missing'].includes(translationSource(item)); }
   function renderCharacters() {
     const counts = { none: 0, doing: 0, done: 0 };
     state.items.forEach((item) => { counts[item.status in statuses ? item.status : 'none'] += 1; });
     $('stat-total').textContent = state.itemsLoaded ? state.items.length : '—';
     Object.keys(counts).forEach((key) => { $('stat-' + key).textContent = state.itemsLoaded ? counts[key] : '—'; });
     $('nav-character-count').textContent = state.itemsLoaded ? state.items.length : '—';
+    $('missing-translation-count').textContent = state.itemsLoaded ? String(state.items.filter(missingTranslation).length) : '—';
     const query = state.search.trim().toLocaleLowerCase();
-    const items = state.items.filter((item) => (state.filter === 'all' || item.status === state.filter) && (!query || [item.chineseSimplified, item.chineseTraditional, item.japanese, item.english].some((value) => String(value || '').toLocaleLowerCase().includes(query))))
+    const items = state.items.filter((item) => (state.filter === 'all' || item.status === state.filter) && (!state.missingTranslations || missingTranslation(item)) && (!query || [item.chineseSimplified, item.chineseTraditional, item.japanese, item.english].some((value) => String(value || '').toLocaleLowerCase().includes(query))))
       .sort((a, b) => collator.compare(itemName(a), itemName(b)));
     const fragment = document.createDocumentFragment();
     for (const item of items) {
       const row = node('li', 'character-row');
       const name = node('div', 'character-name');
       name.append(node('strong', '', itemName(item)), node('small', '', item.english || ''));
+      const translation = node('div', 'character-translation');
+      const source = translationSource(item);
+      translation.append(node('span', 'translation-source ' + source, source === 'manual' ? '手动设置' : source === 'automatic' ? '自动获取' : '待补译'));
+      const editTranslation = node('button', 'edit-translation', '编辑译名');
+      editTranslation.type = 'button';
+      editTranslation.setAttribute('aria-label', '编辑' + itemName(item) + '的简体译名');
+      editTranslation.addEventListener('click', () => openTranslationEditor(item.id));
+      translation.append(editTranslation);
+      name.append(translation);
       const aliases = node('div', 'character-aliases');
       aliases.append(node('span', '', item.japanese || '—'), node('span', '', item.chineseTraditional || '—'));
       const control = node('div', 'role-control');
@@ -153,13 +181,13 @@
     $('characters-empty').hidden = !state.itemsLoaded || items.length !== 0;
   }
   async function loadItems() {
-    if (!state.unlocked || state.polling || state.pending.size) return;
+    if (!state.unlocked || state.polling || state.pending.size || state.translationEditor?.saving) return;
     const session = state.session;
     const epoch = state.writeEpoch;
     state.polling = true;
     try {
       const data = await request('/api/items');
-      if (session !== state.session || epoch !== state.writeEpoch || state.pending.size) return;
+      if (session !== state.session || epoch !== state.writeEpoch || state.pending.size || state.translationEditor?.saving) return;
       if (!Array.isArray(data.items) || !Number.isSafeInteger(data.version)) throw new Error('角色清单格式异常。');
       if (data.version < state.version) return;
       const signature = JSON.stringify(data.items);
@@ -207,6 +235,141 @@
         state.pending.delete(id);
         state.writeEpoch += 1;
         renderCharacters();
+      }
+    }
+  }
+  function translationDirty() {
+    const editor = state.translationEditor;
+    if (editor) return editor.initial !== $('translation-name').value;
+    return Boolean(state.pausedTranslationEditor && state.pausedTranslationEditor.initial !== state.pausedTranslationEditor.value);
+  }
+  function renderTranslationEditor() {
+    const editor = state.translationEditor;
+    if (!editor) return;
+    const item = editor.item;
+    $('translation-english').textContent = item.english || '—';
+    $('translation-japanese').textContent = item.japanese || '—';
+    $('translation-traditional').textContent = item.chineseTraditional || '未获取到繁体译名';
+    const automatic = item.chineseSimplifiedAutomatic ?? item.chineseSimplified ?? '';
+    $('translation-automatic').textContent = !automatic || /[（(]繁[）)]$/.test(automatic) ? '未找到简体译名，暂用繁体名' : automatic;
+    $('translation-current').textContent = itemName(item) + (translationSource(item) === 'manual' ? '（手动设置）' : '');
+    $('translation-loading').hidden = !editor.loading && !editor.message;
+    $('translation-loading').textContent = editor.loading ? '正在读取最新译名…' : editor.message || '';
+    $('translation-form-error').hidden = !editor.error;
+    $('translation-form-error').textContent = editor.error || '';
+    const busy = editor.loading || editor.saving;
+    $('translation-name').disabled = busy || !editor.ready;
+    $('save-translation').disabled = busy || !editor.ready || editor.conflict;
+    $('save-translation').textContent = editor.saving ? '正在保存…' : '保存译名';
+    $('restore-translation').hidden = !item.chineseSimplifiedOverride;
+    $('restore-translation').disabled = busy || !editor.ready || editor.conflict;
+    $('reload-translation').hidden = !editor.error && !editor.conflict;
+    $('reload-translation').disabled = busy;
+    $('close-translation-dialog').disabled = editor.saving;
+    $('cancel-translation').disabled = editor.saving;
+  }
+  async function loadTranslationEditor(editor, { preserveDraft = false } = {}) {
+    if (!state.unlocked || state.translationEditor !== editor || editor.loading || editor.saving) return;
+    const session = state.session;
+    editor.loading = true;
+    editor.error = '';
+    editor.message = '';
+    renderTranslationEditor();
+    try {
+      const data = await request('/api/admin/translations');
+      if (session !== state.session || state.translationEditor !== editor) return;
+      if (!Number.isSafeInteger(data.revision) || !Array.isArray(data.items)) throw new Error('译名数据格式异常。');
+      const item = data.items.find((entry) => entry.id === editor.id);
+      if (!item) throw new Error('该角色已不在清单中，请关闭窗口后刷新清单。');
+      editor.item = item;
+      editor.revision = data.revision;
+      editor.ready = true;
+      editor.conflict = false;
+      if (preserveDraft) editor.message = '已载入最新译名，输入内容已保留。请核对“当前生效”后再保存。';
+      else {
+        $('translation-name').value = item.chineseSimplifiedOverride || (missingTranslation(item) ? '' : item.chineseSimplified || '');
+        editor.initial = $('translation-name').value;
+      }
+    } catch (error) {
+      if (session !== state.session || state.translationEditor !== editor) return;
+      if (authFailure(error)) return;
+      editor.error = error.message + ' 输入内容已保留。';
+    } finally {
+      if (session === state.session && state.translationEditor === editor) {
+        editor.loading = false;
+        renderTranslationEditor();
+        if (editor.ready) $('translation-name').focus();
+      }
+    }
+  }
+  function openTranslationEditor(id, paused = null) {
+    if (!state.unlocked || state.translationEditor || state.editor) return;
+    const item = state.items.find((entry) => entry.id === id);
+    if (!item) return;
+    $('translation-name').value = paused ? paused.value : item.chineseSimplifiedOverride || (missingTranslation(item) ? '' : item.chineseSimplified || '');
+    const editor = {
+      id, item: { ...item }, initial: paused ? paused.initial : $('translation-name').value,
+      revision: null, ready: false, loading: false, saving: false, conflict: false, error: '', message: '',
+    };
+    state.translationEditor = editor;
+    renderTranslationEditor();
+    $('translation-dialog').showModal();
+    loadTranslationEditor(editor, { preserveDraft: Boolean(paused) });
+  }
+  function closeTranslationEditor() {
+    if (!state.translationEditor || state.translationEditor.saving) return;
+    if (translationDirty() && !confirm('放弃本次译名修改？')) return;
+    $('translation-dialog').close();
+    state.translationEditor = null;
+  }
+  async function saveTranslation(restore = false) {
+    const editor = state.translationEditor;
+    if (!state.unlocked || !editor || !editor.ready || editor.loading || editor.saving || editor.conflict) return;
+    if (restore) $('translation-name').value = '';
+    const chineseSimplified = $('translation-name').value.trim();
+    if ([...chineseSimplified].length > 100 || /[\u0000-\u001f\u007f-\u009f]/.test(chineseSimplified)) {
+      editor.error = '译名最多 100 字，不能包含换行或控制字符。';
+      renderTranslationEditor();
+      return;
+    }
+    const session = state.session;
+    editor.saving = true;
+    editor.error = '';
+    editor.message = '';
+    state.writeEpoch += 1;
+    renderTranslationEditor();
+    try {
+      const data = await request('/api/admin/translations/' + encodeURIComponent(editor.id), {
+        method: 'POST', body: { revision: editor.revision, chineseSimplified },
+      });
+      if (session !== state.session || state.translationEditor !== editor) return;
+      if (!Number.isSafeInteger(data.revision) || !data.item || data.item.id !== editor.id || typeof data.item.chineseSimplified !== 'string') throw new Error('译名保存响应异常，请重新载入后核对。');
+      const item = state.items.find((entry) => entry.id === editor.id);
+      if (item) {
+        const previousStatus = item.status;
+        Object.assign(item, data.item);
+        item.status = previousStatus;
+      }
+      state.signature = JSON.stringify(state.items);
+      $('translation-dialog').close();
+      state.translationEditor = null;
+      renderCharacters();
+      toast(chineseSimplified ? '译名已保存，网页与机器人查询已更新。' : '已恢复自动译名，网页与机器人查询已更新。');
+    } catch (error) {
+      if (session !== state.session || state.translationEditor !== editor) return;
+      if (authFailure(error)) return;
+      if (error.status === 409) {
+        editor.conflict = true;
+        if (error.current?.item?.id === editor.id) editor.item = error.current.item;
+        editor.error = '译名已被其他人修改，输入内容已保留。请重新载入最新译名，核对后再保存。';
+      } else if (error.status === 400) editor.error = '译名未通过检查，请填写最多 100 字且不含换行或控制字符的文字。输入内容已保留。';
+      else editor.error = error.message + ' 输入内容已保留，可重试或重新载入后核对。';
+    } finally {
+      if (session === state.session) {
+        editor.saving = false;
+        state.writeEpoch += 1;
+        if (state.translationEditor === editor) renderTranslationEditor();
+        else loadItems();
       }
     }
   }
@@ -467,6 +630,11 @@
       const session = state.session;
       // 登录按钮只等待密码验证；资料读取不能阻塞退出后的下一次登录。
       loadItems();
+      if (state.pausedTranslationEditor) {
+        const paused = state.pausedTranslationEditor;
+        state.pausedTranslationEditor = null;
+        openTranslationEditor(paused.id, paused);
+      }
       loadSettings({ preserveDraft: true }).then(() => {
         if (session !== state.session || !state.unlocked) return;
         if (state.pausedEditor && state.draft) {
@@ -508,7 +676,16 @@
     renderCharacters();
   });
   $('character-search').addEventListener('input', (event) => { state.search = event.target.value; renderCharacters(); });
+  $('missing-translations').addEventListener('change', (event) => { state.missingTranslations = event.target.checked; renderCharacters(); });
   $('retry-characters').addEventListener('click', () => loadItems());
+  $('translation-form').addEventListener('submit', (event) => { event.preventDefault(); saveTranslation(); });
+  $('restore-translation').addEventListener('click', () => saveTranslation(true));
+  $('close-translation-dialog').addEventListener('click', closeTranslationEditor);
+  $('cancel-translation').addEventListener('click', closeTranslationEditor);
+  $('translation-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeTranslationEditor(); });
+  $('reload-translation').addEventListener('click', () => {
+    if (state.translationEditor) loadTranslationEditor(state.translationEditor, { preserveDraft: true });
+  });
   $('add-event').addEventListener('click', () => openEditor());
   $('add-first-event').addEventListener('click', () => openEditor());
   $('close-event-dialog').addEventListener('click', closeEditor);
@@ -526,12 +703,12 @@
   $('reload-settings').addEventListener('click', reloadSettings);
   document.querySelectorAll('.reload-settings').forEach((button) => button.addEventListener('click', reloadSettings));
   $('logout').addEventListener('click', () => {
-    if (state.saving || state.pending.size) { notice('正在保存修改，请稍候再退出。'); return; }
-    if ((dirty() || editorDirty()) && !confirm('有尚未发布的修改。退出将放弃这些草稿，确定退出？')) return;
+    if (state.saving || state.pending.size || state.translationEditor?.saving) { notice('正在保存修改，请稍候再退出。'); return; }
+    if ((dirty() || editorDirty() || translationDirty()) && !confirm('有尚未保存的修改。退出将放弃这些草稿，确定退出？')) return;
     returnToLogin('', true);
   });
   window.addEventListener('beforeunload', (event) => {
-    if (dirty() || editorDirty() || state.pending.size || state.saving) {
+    if (dirty() || editorDirty() || translationDirty() || state.pending.size || state.saving || state.translationEditor?.saving) {
       event.preventDefault(); event.returnValue = '';
     }
   });

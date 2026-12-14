@@ -4,6 +4,7 @@ const path = require('node:path');
 const { createCommandHandler } = require('../bot-commands');
 const { loadBotConfig } = require('../bot-config');
 const { readBotSettings } = require('../bot-settings');
+const { createCharacterTranslationsStore } = require('../character-translations');
 const { renderPngAsync } = require('../bot-images');
 
 function createLocalHandler(root = path.resolve(__dirname, '..')) {
@@ -25,7 +26,8 @@ function createLocalHandler(root = path.resolve(__dirname, '..')) {
           !Object.values(statuses).every((status) => ['none', 'doing', 'done'].includes(status))) {
         throw new Error('制作进度不可用');
       }
-      return characters.map((item) => ({ ...item, status: Object.hasOwn(statuses, item.id) ? statuses[item.id] : 'none' }));
+      const translations = createCharacterTranslationsStore(path.join(root, 'data', 'character-translations.json'));
+      return characters.map((item) => ({ ...translations.apply(item), status: Object.hasOwn(statuses, item.id) ? statuses[item.id] : 'none' }));
     },
     getConfig: () => readBotSettings(path.join(root, 'data', 'bot-settings.json'), {
       getInitialConfig: () => loadBotConfig(process.env.QQ_BOT_CONFIG || path.join(root, 'config/qq-bot.json')),

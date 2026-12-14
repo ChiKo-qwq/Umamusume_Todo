@@ -9,6 +9,7 @@ URA守札社 QQ 机器人的网页管理后台：维护御守角色的制作进�
 - 出摊计划可新增、编辑、删除，填写马 Only 名称、开始/结束日期、摊位号和确认参加状态
 - 出摊计划与店铺链接保存后，下一次机器人查询立即使用新数据
 - 每个角色一条 todo，显示：简体中文名 + 英文名 + 日文名 + 繁体中文名
+- 支持筛选待补译角色，在后台保存简体译名；网页与 bot 共用，自动刷新和重启后保留
 - 三态制作进度：未制作、制作中、已制作，分别用灰色、黄色和绿色区分
 - 搜索过滤（支持中文 / 日文 / 英文）
 - 多人共享同一份清单，后台自动同步角色状态
@@ -68,8 +69,10 @@ PASSWORD=你的新密码 npm start
 - https://wiki.biligame.com/umamusume/赛马娘一览
 
 抓取成功后自动更新 `characters.json` 和 `umamusume_characters.csv`，
-网页清单也会随之刷新（角色增删会同步，已有的状态会保留）。
+网页清单也会随之刷新（角色增删会同步，已有的状态和人工译名会保留）。
 若抓取失败，会保留旧数据并在日志中报错。
+
+先从 umamusu.wiki 获取英、日、繁体中文名，再从 biligame 按日文名匹配简体译名。没有匹配到简体时，继续显示“繁体名（繁）”，可在后台自行补译。
 
 ## 环境变量
 
@@ -98,6 +101,7 @@ todo-app/
 ├── server.js            # Express 后端 + 每日定时刷新 + 密码校验
 ├── inventory.js         # 库存校验、版本冲突检查和原子文件保存
 ├── bot-settings.js      # 后台设置、出摊计划和店铺链接的持久化
+├── character-translations.js # 人工简体译名、自动译名合并与版本检查
 ├── taobao.js            # 淘宝签名请求及北京时间零点调度
 ├── scraper.js           # 抓取逻辑（umamusu.wiki + biligame）
 ├── package.json
@@ -106,6 +110,7 @@ todo-app/
 ├── data/state.json      # 勾选状态（自动生成，持久化）
 ├── data/inventory.json  # 可售库存、商品绑定、最近同步结果（自动生成）
 ├── data/bot-settings.json # 后台保存的出摊计划与店铺链接（首次保存时生成）
+├── data/character-translations.json # 后台保存的人工简体译名（首次保存时生成）
 └── public/
     ├── index.html
     ├── admin.js         # 后台登录、角色管理与计划编辑
@@ -330,6 +335,20 @@ server {
 - 保存角色进度、出摊计划和店铺链接后，机器人查询使用对应的新数据。
 
 ## 自定义角色数据
+
+简体译名可直接在网页首页维护：
+
+1. 使用管理密码登录，进入「角色管理」，勾选「仅看待补译」定位尚未找到简体译名的角色，也可搜索任意角色。
+2. 点击角色的「编辑译名」，参考日文、繁体名和自动译名填写简体中文名，点击保存后立即生效。
+3. 网页、库存页和 bot 的下一次角色查询会使用保存的译名。已有人工译名也可再次修改，或点击「恢复自动译名」回到抓取结果。
+
+译名优先级为：**人工简体译名 → 自动获取的简体译名 → 繁体名（繁）**。人工译名单独保存在 `data/character-translations.json`，每日抓取、手动刷新和重启服务都不会覆盖它。部署升级时保留整个 `data/` 目录即可；Docker 已挂载此目录。`characters.json` 与 CSV 仍记录自动抓取结果。
+
+译名保存独立于制作状态和出摊计划，无需点击「保存并发布」。多人同时编辑发生版本冲突时，需要重新载入最新译名、核对后保存。
+
+译名接口均需 `X-Password`：`GET /api/admin/translations` 返回 `{ revision, updatedAt, items }`；`POST /api/admin/translations/:id` 接收 `{ revision, chineseSimplified }`，成功返回 `{ revision, updatedAt, item }`。`chineseSimplified` 为空字符串时删除人工覆盖，其他值需为最多 100 字且不含换行或控制字符的名称；版本冲突返回 409。
+
+运行 `npm run test:translations` 验证译名保存、权限、冲突、刷新保留及网页/bot 共用数据。测试使用临时目录和模拟抓取数据。
 
 如需增删角色，编辑 `characters.json`（数组，每项字段：`id`、`english`、
 `japanese`、`chineseTraditional`、`chineseSimplified`），重启服务即可。

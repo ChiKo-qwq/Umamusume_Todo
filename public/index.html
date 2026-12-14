@@ -44,7 +44,7 @@
       <div class="workspace-topline" hidden><span>管理后台 <span class="breadcrumb-divider">/</span> <span id="current-view-name">角色管理</span></span></div>
       <div id="global-notice" class="notice" role="alert" hidden><span id="global-notice-text"></span><button id="dismiss-notice" aria-label="关闭提示">×</button></div>
       <section id="view-characters" class="view" aria-labelledby="characters-title">
-        <header class="section-heading"><div><h1 id="characters-title">角色管理</h1><p>整理御守的制作状态，修改成功后即刻生效。</p></div><span class="command-label">/御守角色</span></header>
+        <header class="section-heading"><div><h1 id="characters-title">角色管理</h1><p>管理制作状态和简体译名，保存后网页与机器人查询即刻生效。</p></div><span class="command-label">/御守角色</span></header>
         <div class="stats-grid">
           <div class="stat-card"><span>全部角色</span><strong id="stat-total">—</strong></div>
           <div class="stat-card"><span>未制作</span><strong id="stat-none">—</strong></div>
@@ -52,11 +52,11 @@
           <div class="stat-card"><span>已制作</span><strong id="stat-done">—</strong></div>
         </div>
         <div class="panel character-panel">
-          <div class="list-toolbar"><div id="role-filters" class="segmented" role="group" aria-label="按制作状态筛选"><button data-filter="all" class="selected" aria-pressed="true">全部</button><button data-filter="none" aria-pressed="false">未制作</button><button data-filter="doing" aria-pressed="false">制作中</button><button data-filter="done" aria-pressed="false">已制作</button></div><div class="search-wrap"><input id="character-search" type="search" placeholder="搜索中文、日文或英文名称" autocomplete="off" aria-label="搜索角色" /></div></div>
+          <div class="list-toolbar"><div id="role-filters" class="segmented" role="group" aria-label="按制作状态筛选"><button data-filter="all" class="selected" aria-pressed="true">全部</button><button data-filter="none" aria-pressed="false">未制作</button><button data-filter="doing" aria-pressed="false">制作中</button><button data-filter="done" aria-pressed="false">已制作</button></div><label class="translation-filter"><input id="missing-translations" type="checkbox" /><span>仅看待补译 <small id="missing-translation-count">—</small></span></label><div class="search-wrap"><input id="character-search" type="search" placeholder="搜索中文、日文或英文名称" autocomplete="off" aria-label="搜索角色" /></div></div>
           <div class="list-meta"><span>共 <strong id="visible-character-count">—</strong> 位角色</span><span id="character-sync" role="status">正在加载…</span></div>
           <div class="character-columns" aria-hidden="true"><span>角色名称</span><span>日文 / 繁体中文</span><span>制作状态</span></div>
           <ul id="character-list" class="character-list" aria-label="御守角色"></ul>
-          <div id="characters-empty" class="empty-inline" hidden><strong>没有找到匹配的角色</strong><p>试试其他名称，或切换制作状态筛选。</p></div>
+          <div id="characters-empty" class="empty-inline" hidden><strong>没有找到匹配的角色</strong><p>试试其他名称，或调整制作状态和待补译筛选。</p></div>
           <div id="characters-load-error" class="empty-inline" hidden><strong>暂时无法读取角色清单</strong><p>请检查连接后重新加载。</p><button id="retry-characters" class="button secondary small">重新加载</button></div>
         </div>
       </section>
@@ -78,6 +78,19 @@
   </div>
   <dialog id="event-dialog" class="event-dialog" aria-labelledby="event-dialog-title">
     <form id="event-form"><div class="dialog-heading"><div><h2 id="event-dialog-title">新增出摊计划</h2></div><button id="close-event-dialog" type="button" class="close-button" aria-label="关闭">×</button></div><label for="event-name">马 Only 名称 <span class="required">*</span></label><input id="event-name" maxlength="200" placeholder="填写活动名称" required /><div class="date-fields"><div><label for="event-start">开始日期 <span class="required">*</span></label><input id="event-start" type="date" required /></div><div><label for="event-end">结束日期 <span class="optional">选填</span></label><input id="event-end" type="date" /></div></div><p class="field-hint">单日活动可留空结束日期。</p><label for="event-booth">摊位号 <span class="optional">选填</span></label><input id="event-booth" maxlength="100" placeholder="未公布可暂时留空" /><label class="checkbox-label"><input id="event-confirmed" type="checkbox" checked /><span>确认参加<span class="field-hint">勾选后，机器人会展示这场活动。</span></span></label><p id="event-form-error" class="field-error" role="alert" hidden></p><div class="dialog-actions"><button id="cancel-event" type="button" class="button secondary">取消</button><button type="submit" class="button primary">完成编辑</button></div><p class="dialog-note">完成编辑后，点击页面底部“保存并发布”。</p></form>
+  </dialog>
+  <dialog id="translation-dialog" class="event-dialog translation-dialog" aria-labelledby="translation-dialog-title">
+    <form id="translation-form">
+      <div class="dialog-heading"><h2 id="translation-dialog-title">编辑简体译名</h2><button id="close-translation-dialog" type="button" class="close-button" aria-label="关闭">×</button></div>
+      <dl class="translation-reference"><dt>英文名</dt><dd id="translation-english">—</dd><dt>日文名</dt><dd id="translation-japanese">—</dd><dt>繁体中文</dt><dd id="translation-traditional">—</dd><dt>自动简体</dt><dd id="translation-automatic">—</dd><dt>当前生效</dt><dd id="translation-current">—</dd></dl>
+      <p id="translation-loading" class="field-hint" role="status" hidden>正在读取最新译名…</p>
+      <label for="translation-name">简体中文译名</label><input id="translation-name" maxlength="100" autocomplete="off" placeholder="填写简体中文译名" aria-describedby="translation-hint" />
+      <p id="translation-hint" class="field-hint">手动译名会优先使用，后续自动抓取不会覆盖。留空可恢复自动译名。</p>
+      <p id="translation-form-error" class="field-error" role="alert" hidden></p>
+      <button id="reload-translation" class="button secondary small" type="button" hidden>重新载入最新译名</button>
+      <div class="dialog-actions"><button id="restore-translation" type="button" class="button secondary">恢复自动译名</button><button id="cancel-translation" type="button" class="button secondary">取消</button><button id="save-translation" type="submit" class="button primary">保存译名</button></div>
+      <p class="dialog-note">保存后网页与机器人下一次查询即生效。</p>
+    </form>
   </dialog>
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="/admin.js"></script>

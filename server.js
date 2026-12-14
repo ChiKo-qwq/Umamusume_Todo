@@ -3,6 +3,7 @@ const fs = require('fs');
 const path = require('path');
 const { scrapeCharacters, charactersToCsv } = require('./scraper');
 const { createInventoryStore } = require('./inventory');
+const { createCharacterTranslationsStore, resolveCharacterTranslation } = require('./character-translations');
 const { createTaobaoClient, createTaobaoSync } = require('./taobao');
 const { loadBotConfig } = require('./bot-config');
 const { createBotSettingsStore } = require('./bot-settings');
@@ -19,6 +20,14 @@ const CSV_FILE = path.join(__dirname, process.env.CSV_PATH || 'umamusume_charact
 const DATA_DIR = path.join(__dirname, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
 const inventory = createInventoryStore(path.join(DATA_DIR, 'inventory.json'));
+let characterTranslations;
+let characterTranslationsError;
+try {
+  characterTranslations = createCharacterTranslationsStore(path.join(DATA_DIR, 'character-translations.json'));
+} catch (error) {
+  characterTranslationsError = error;
+  console.error('❌ 角色译名数据不可用，请检查数据文件或备份');
+}
 let botSettings;
 let botSettingsError;
 try {
@@ -42,13 +51,17 @@ function loadCharacters() {
 }
 let characters = loadCharacters();
 let charIds = new Set(characters.map((c) => c.id));
+function translatedCharacters() {
+  return characters.map((character) => characterTranslations
+    ? characterTranslations.apply(character) : resolveCharacterTranslation(character));
+}
 let englishGame;
 try {
-  englishGame = createEnglishGame({ file: path.join(DATA_DIR, 'english-game.json'), getCharacters: () => characters });
+  englishGame = createEnglishGame({ file: path.join(DATA_DIR, 'english-game.json'), getCharacters: translatedCharacters });
 } catch {
   console.error('❌ 英文名挑战数据不可用，请检查数据文件或备份');
 }
-const taobaoSync = createTaobaoSync({ store: inventory, client: createTaobaoClient(), getCharacters: () => characters });
+const taobaoSync = createTaobaoSync({ store: inventory, client: createTaobaoClient(), getCharacters: translatedCharacters });
 
 // 状态：status[id] = 'doing' | 'done'（'none' 不存储）
 let state = { version: 0, status: {} };
@@ -77,8 +90,14 @@ function save(nextState = state) {
 }
 
 function itemsPayload() {
-  const items = characters.map((c) => ({ ...c, status: state.status[c.id] || 'none' }));
-  return { version: state.version, total: characters.length, items };
+  const items = translatedCharacters().map((c) => ({ ...c, status: state.status[c.id] || 'none' }));
+  return { version: state.version, translationRevision: characterTranslations?.snapshot().revision ?? 0, total: characters.length, items };
+}
+
+function translationPayload(id) {
+  const { revision, updatedAt } = characterTranslations.snapshot();
+  const items = itemsPayload().items;
+  return id ? { revision, updatedAt, item: items.find((item) => item.id === id) } : { revision, updatedAt, items };
 }
 
 function checkPassword(req) {
@@ -193,13 +212,36 @@ app.post('/api/admin/bot', (req, res) => {
   }
 });
 
-app.get('/api/items', (req, res) => res.json(itemsPayload()));
+app.get('/api/admin/translations', (req, res) => {
+  if (characterTranslationsError) return res.status(503).json({ error: '角色译名数据损坏或无法读取，请检查数据文件或从备份恢复' });
+  res.json(translationPayload());
+});
+
+app.post('/api/admin/translations/:id', (req, res) => {
+  if (characterTranslationsError) return res.status(503).json({ error: '角色译名数据损坏或无法读取，请检查数据文件或从备份恢复' });
+  const { id } = req.params;
+  if (!charIds.has(id)) return res.status(404).json({ error: '找不到该角色' });
+  try {
+    characterTranslations.update(id, req.body);
+    res.json(translationPayload(id));
+  } catch (error) {
+    res.status(error.status || 500).json({
+      error: error.status ? error.message : '译名保存失败，请检查服务器存储后重试',
+      ...(error.status === 409 ? { current: translationPayload(id) } : {}),
+    });
+  }
+});
+
+app.get('/api/items', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(itemsPayload());
+});
 
 app.get('/api/inventory', (req, res) => {
   res.set('Cache-Control', 'no-store');
   res.json({
     version: inventory.snapshot().version,
-    items: characters.map((item) => ({ ...item, status: state.status[item.id] || 'none', ...inventory.get(item.id) })),
+    items: translatedCharacters().map((item) => ({ ...item, status: state.status[item.id] || 'none', ...inventory.get(item.id) })),
     taobao: taobaoSync.status(),
   });
 });

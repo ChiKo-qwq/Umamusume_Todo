@@ -4,15 +4,16 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 
-function startTestServer({ port = 3000, password = 'inventory-local-test', qqBot } = {}) {
+function startTestServer({ port = 3000, password = 'inventory-local-test', qqBot, prepare } = {}) {
   const root = path.resolve(__dirname, '..');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'umamusume-inventory-'));
-  for (const file of ['server.js', 'scraper.js', 'characters.json', 'inventory.js', 'taobao.js', 'bot-constants.js', 'bot-config.js', 'bot-settings.js', 'bot-commands.js', 'english-game.js', 'bot-images.js', 'bot-image-worker.js', 'qq-bot.js']) {
+  for (const file of ['server.js', 'scraper.js', 'characters.json', 'character-translations.js', 'inventory.js', 'taobao.js', 'bot-constants.js', 'bot-config.js', 'bot-settings.js', 'bot-commands.js', 'english-game.js', 'bot-images.js', 'bot-image-worker.js', 'qq-bot.js']) {
     fs.copyFileSync(path.join(root, file), path.join(directory, file));
   }
   fs.cpSync(path.join(root, 'public'), path.join(directory, 'public'), { recursive: true });
   fs.cpSync(path.join(root, 'config'), path.join(directory, 'config'), { recursive: true });
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(directory, 'node_modules'), 'dir');
+  if (prepare) prepare(directory);
   const child = spawn(process.execPath, [path.join(directory, 'server.js')], {
     cwd: directory,
     env: {

@@ -4,6 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
 const { createEnglishGame } = require('../english-game');
+const { createCharacterTranslationsStore } = require('../character-translations');
 
 async function main(args = process.argv.slice(2)) {
   if (args.length && (args.length !== 2 || args[0] !== '--data' || !args[1].trim())) {
@@ -13,7 +14,10 @@ async function main(args = process.argv.slice(2)) {
   const file = args.length ? path.resolve(args[1]) : path.join(root, 'data', 'english-game-local.json');
   const game = createEnglishGame({
     file,
-    getCharacters: () => JSON.parse(fs.readFileSync(path.join(root, 'characters.json'), 'utf8')),
+    getCharacters: () => {
+      const translations = createCharacterTranslationsStore(path.join(root, 'data', 'character-translations.json'));
+      return JSON.parse(fs.readFileSync(path.join(root, 'characters.json'), 'utf8')).map((character) => translations.apply(character));
+    },
   });
   const input = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: '> ' });
   console.log('马娘英文名挑战 · 本地试玩\n输入 /猜马娘 开局，/猜字母 E 猜字母，/猜答案 Special Week 猜全名。\n/结束猜马娘 揭晓答案，/猜马娘帮助 查看规则；输入 exit 退出。');
