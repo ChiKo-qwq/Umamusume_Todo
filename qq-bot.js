@@ -48,6 +48,14 @@ function validTextContent(content) {
   return typeof content === 'string' && content.trim() && Buffer.byteLength(content, 'utf8') <= MAX_TEXT_BYTES;
 }
 
+function mentionSenderContent(userId, content) {
+  const entities = { '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' };
+  const id = userId.replace(/[&"<>]/g, (ch) => entities[ch]);
+  // 角色展示名可以由后台编辑，按字面文字发送，仅开头生成的标签可触发 @。
+  const literal = content.replace(/[\\`*_~\[\]]/g, '\\$&').replace(/[&<>]/g, (ch) => entities[ch]);
+  return `<qqbot-at-user id="${id}" />${literal}`;
+}
+
 function createQqClient({
   appId, appSecret, fetchImpl = globalThis.fetch, now = Date.now,
   retryDelay = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -125,7 +133,16 @@ function createQqClient({
   }
 
   return {
-    async reply({ kind, target, messageId, result, sequence = 1 }) {
+    async sendGroupMessage({ target, content }) {
+      if (typeof target !== 'string' || !target.trim() || target.length > 256 || !validTextContent(content)) {
+        throw apiError('QQ 主动群消息的目标或文字无效');
+      }
+      // 定时公告使用主动消息，不伪造或复用过期的用户消息 ID。
+      return authorizedRequest(`/v2/groups/${encodeURIComponent(target)}/messages`, {
+        msg_type: 0, content,
+      }, 5000);
+    },
+    async reply({ kind, target, messageId, userId, result, sequence = 1 }) {
       if (!['group', 'c2c'].includes(kind) || typeof target !== 'string' || !target ||
           typeof messageId !== 'string' || !messageId || !Number.isSafeInteger(sequence) || sequence < 1) {
         throw apiError('QQ 回复目标无效');
@@ -154,8 +171,14 @@ function createQqClient({
           body.msg_type = 7;
           body.media = { file_info: uploaded.file_info };
         } else if (result?.type === 'text' && validTextContent(result.content)) {
-          body.msg_type = 0;
-          body.content = result.content;
+          if (result.mentionSender) {
+            if (kind !== 'group' || typeof userId !== 'string' || !userId.trim()) throw apiError('缺少群消息发送者');
+            body.msg_type = 2;
+            body.markdown = { content: mentionSenderContent(userId, result.content) };
+          } else {
+            body.msg_type = 0;
+            body.content = result.content;
+          }
         } else {
           throw apiError('QQ 指令返回的消息格式无效');
         }
@@ -178,7 +201,12 @@ function messageContext(payload) {
   const target = kind === 'group' ? data.group_openid : author?.user_openid;
   if (!kind || typeof target !== 'string' || !target || target.length > 256 || data.id.length > 256) return null;
   const text = kind === 'group' ? data.content.replace(/^(?:\s*<@!?[^>\s]{1,128}>\s*)+/, '').trim() : data.content.trim();
-  return { kind, target, messageId: data.id, text };
+  const userId = kind === 'group' ? author?.member_openid : author?.user_openid;
+  return {
+    kind, target, messageId: data.id, text,
+    ...(typeof userId === 'string' && userId.trim() === userId && userId && userId.length <= 256 &&
+      !/[\s\u0000-\u001f\u007f]/u.test(userId) ? { userId } : {}),
+  };
 }
 
 function createQqBotRouter({
@@ -248,6 +276,7 @@ function createQqBotRouter({
       try {
         result = await handleCommand(context.text, {
           kind: context.kind, target: context.target, messageId: context.messageId,
+          ...(context.userId ? { userId: context.userId } : {}),
         });
       } catch {
         logger.error('QQ 指令处理失败');

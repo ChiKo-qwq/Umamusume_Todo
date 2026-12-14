@@ -1,7 +1,7 @@
 (() => {
   'use strict';
   const $ = (id) => document.getElementById(id);
-  const names = { characters: '角色管理', events: '出摊计划', shop: '店铺设置' };
+  const names = { characters: '角色管理', events: '出摊计划', shop: '店铺设置', voting: '御守投票' };
   const statuses = { none: '未制作', doing: '制作中', done: '已制作' };
   const state = {
     password: '', unlocked: false, session: 0, view: 'characters', loginBusy: false,
@@ -10,6 +10,8 @@
     baseline: null, draft: null, settingsError: false, loadingSettings: false,
     saving: false, conflict: false, editor: null, pausedEditor: null, toastTimer: null,
     translationEditor: null, pausedTranslationEditor: null,
+    voting: null, votingMonth: '', loadingVoting: false, votingRequest: 0, votingError: '',
+    votingBinding: null, generatingBinding: false, votingBindingError: '',
   };
   const collator = new Intl.Collator('zh-Hans-CN-u-co-pinyin');
   const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -59,6 +61,11 @@
         413: '译名内容过大，请缩短文字后重试。',
         503: '服务器暂时无法读取或保存译名，请稍后重试。',
       });
+      if (url.startsWith('/api/admin/voting')) Object.assign(messages, {
+        400: '投票月份无效，请选择列表中的月份。',
+        409: '投票群已绑定，请刷新查看最新状态。',
+        503: '投票数据暂时不可用，请稍后重试或检查服务器数据文件。',
+      });
       const safeValidation = response.status === 400 && typeof data?.error === 'string' && data.error.startsWith('QQ 机器人配置无效：') ? data.error.slice('QQ 机器人配置无效：'.length) : '';
       throw Object.assign(new Error(safeValidation || messages[response.status] || '服务器暂时无法完成请求，请稍后重试。'), { status: response.status, current: data?.current });
     }
@@ -73,6 +80,16 @@
     state.polling = false;
     state.loadingSettings = false;
     state.saving = false;
+    state.voting = null;
+    state.votingMonth = '';
+    state.loadingVoting = false;
+    state.votingRequest += 1;
+    state.votingError = '';
+    state.votingBinding = null;
+    state.generatingBinding = false;
+    state.votingBindingError = '';
+    $('voting-binding-command').value = '';
+    renderVoting();
     if (!reset && state.editor) state.pausedEditor = { ...state.editor, fields: editorValue() };
     if ($('event-dialog').open) $('event-dialog').close();
     state.editor = null;
@@ -118,6 +135,157 @@
     });
     $('current-view-name').textContent = names[view];
     renderSavebar();
+    if (view === 'voting') loadVoting();
+  }
+  const votingDateFormat = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: 'long', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  function votingTime(value) { return votingDateFormat.format(new Date(value)); }
+  function votingMonthLabel(value) {
+    const [year, month] = value.split('-');
+    return year + '年' + Number(month) + '月';
+  }
+  function selectedVoting() {
+    const data = state.voting;
+    return data && data.selectedMonth === (state.votingMonth || data.currentMonth) ? data : null;
+  }
+  function renderVoting() {
+    const data = state.voting;
+    const selected = selectedVoting();
+    const busy = state.loadingVoting;
+    $('voting-group-status').textContent = data ? data.groupBound ? '已绑定' : '未绑定' : '尚未读取';
+    $('voting-group-status').className = 'voting-status' + (data?.groupBound ? ' open' : '');
+    $('voting-group-description').textContent = data?.groupBound
+      ? '已完成目标群绑定，机器人将在每月投票开始时发送公告。'
+      : '点击生成口令后，在群 790740680 内 @机器人完成绑定。请核对群号后再发送。';
+    const unavailableBot = data && (!data.bot?.enabled || !data.bot?.configured);
+    if (unavailableBot) $('voting-group-description').textContent += ' 当前机器人接入尚未启用或配置不完整，请先检查服务器接入配置。';
+    const bindingButton = $('generate-voting-binding');
+    bindingButton.hidden = Boolean(data?.groupBound);
+    bindingButton.disabled = !data || unavailableBot || state.generatingBinding;
+    bindingButton.textContent = state.generatingBinding ? '正在生成…' : state.votingBinding ? '重新生成绑定口令' : '生成绑定口令';
+    $('voting-binding').hidden = !state.votingBinding || Boolean(data?.groupBound);
+    $('voting-binding-command').value = state.votingBinding?.command || '';
+    $('voting-binding-expiry').textContent = state.votingBinding
+      ? '口令在 ' + votingTime(state.votingBinding.expiresAt) + ' 失效（10 分钟内有效）。重新生成后旧口令失效。' : '';
+    $('voting-binding-error').hidden = !state.votingBindingError;
+    $('voting-binding-error').textContent = state.votingBindingError;
+    if (data) {
+      const months = [...new Set([data.currentMonth, ...data.months])].sort().reverse();
+      const signature = months.join('|') + '|' + data.currentMonth;
+      const select = $('voting-month');
+      if (select.dataset.months !== signature) {
+        const options = document.createDocumentFragment();
+        for (const month of months) {
+          const option = node('option', '', votingMonthLabel(month) + (month === data.currentMonth ? '（当月）' : ''));
+          option.value = month;
+          options.append(option);
+        }
+        select.replaceChildren(options);
+        select.dataset.months = signature;
+      }
+      select.value = state.votingMonth || data.currentMonth;
+      select.disabled = false;
+    } else {
+      $('voting-month').replaceChildren(node('option', '', '等待投票数据'));
+      delete $('voting-month').dataset.months;
+      $('voting-month').disabled = true;
+    }
+    $('refresh-voting').disabled = busy;
+    $('refresh-voting').textContent = busy ? '正在刷新…' : '刷新结果';
+    $('voting-load-error').hidden = !state.votingError;
+    $('voting-load-error').textContent = state.votingError + (selected ? ' 以下保留上次读取的结果。' : '');
+    $('voting-total').textContent = selected ? String(selected.totalVotes) : '—';
+    $('voting-candidates').textContent = selected ? String(selected.results.length) : '—';
+    $('voting-period-status').textContent = selected ? selected.isOpen ? '投票进行中' : Date.now() < Date.parse(selected.startAt) ? '尚未开始' : '投票已截止' : busy ? '正在读取…' : '暂无数据';
+    $('voting-period-status').className = 'voting-status' + (selected?.isOpen ? ' open' : '');
+    $('voting-period').textContent = selected ? votingTime(selected.startAt) + ' — ' + votingTime(selected.endAt) + '（北京时间）' : '';
+    const rows = document.createDocumentFragment();
+    const results = selected ? [...selected.results].sort((a, b) => b.votes - a.votes || collator.compare(a.name, b.name)) : [];
+    let rank = 0;
+    results.forEach((result, index) => {
+      if (!index || result.votes !== results[index - 1].votes) rank = index + 1;
+      const row = node('tr');
+      row.append(node('td', 'voting-rank', String(rank)), node('td', 'voting-character', result.name), node('td', 'voting-count', String(result.votes)));
+      rows.append(row);
+    });
+    $('voting-results-body').replaceChildren(rows);
+    $('voting-results').hidden = results.length === 0;
+    $('voting-results-caption').textContent = selected ? votingMonthLabel(selected.selectedMonth) + '投票排名' : '投票排名';
+    $('voting-empty').hidden = results.length > 0;
+    $('voting-empty-title').textContent = selected ? '本月暂无投票' : busy ? '正在读取投票结果…' : '暂时无法读取投票结果';
+    $('voting-empty-description').textContent = selected
+      ? selected.isOpen ? '群成员可 @机器人发送“/投票 马娘名字”参与。' : '此月份还没有投票记录。'
+      : '可以查看当月与以往月份的投票情况。';
+    $('voting-results-panel').setAttribute('aria-busy', String(busy));
+    const announcement = selected?.announcement;
+    let announcementText = '';
+    if (selected) {
+      if (announcement?.status === 'sent') announcementText = '本月公告已发送' + (announcement.sentAt ? ' · ' + votingTime(announcement.sentAt) : '');
+      else if (announcement?.status === 'failed') announcementText = '本月公告发送失败，投票期间会自动重试。请检查 QQ 主动发言权限及服务器日志。';
+      else if (!data.groupBound) announcementText = '本月公告未发送 · 请先绑定投票群。';
+      else if (unavailableBot) announcementText = '本月公告未发送 · 机器人接入未启用或配置不完整。';
+      else if (!selected.isOpen && Date.now() >= Date.parse(selected.endAt)) announcementText = '本月公告未发送 · 本月投票已截止。';
+      else announcementText = '本月公告等待发送 · 每月 1 日 00:00 自动发送。';
+    }
+    $('voting-announcement').textContent = announcementText;
+    $('voting-sync').textContent = state.votingError ? '连接中断 · 正在重试' : busy ? '正在同步…' : selected ? '已同步 · 自动更新' : '';
+  }
+  async function loadVoting({ force = false } = {}) {
+    if (!state.unlocked || (state.loadingVoting && !force)) return;
+    const session = state.session;
+    const requestId = ++state.votingRequest;
+    const month = state.votingMonth;
+    state.loadingVoting = true;
+    renderVoting();
+    try {
+      const data = await request('/api/admin/voting' + (month ? '?month=' + encodeURIComponent(month) : ''));
+      if (session !== state.session || requestId !== state.votingRequest) return;
+      const validMonth = (value) => typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+      if (!validMonth(data.currentMonth) || !validMonth(data.selectedMonth) || !Array.isArray(data.months) || !data.months.every(validMonth) ||
+          (month && data.selectedMonth !== month) || typeof data.groupBound !== 'boolean' || typeof data.isOpen !== 'boolean' ||
+          !Number.isSafeInteger(data.totalVotes) || data.totalVotes < 0 || !Number.isFinite(Date.parse(data.startAt)) || !Number.isFinite(Date.parse(data.endAt)) ||
+          !Array.isArray(data.results) || data.results.some((result) => !result || typeof result.name !== 'string' || !Number.isSafeInteger(result.votes) || result.votes < 0)) {
+        throw new Error('投票数据格式异常，请稍后重试。');
+      }
+      state.voting = data;
+      state.votingError = '';
+      if (data.groupBound) { state.votingBinding = null; state.votingBindingError = ''; }
+    } catch (error) {
+      if (session !== state.session || requestId !== state.votingRequest) return;
+      if (authFailure(error)) return;
+      state.votingError = error.message;
+    } finally {
+      if (session === state.session && requestId === state.votingRequest) {
+        state.loadingVoting = false;
+        renderVoting();
+      }
+    }
+  }
+  async function generateVotingBinding() {
+    if (!state.unlocked || !state.voting || state.voting.groupBound || state.generatingBinding) return;
+    const session = state.session;
+    state.generatingBinding = true;
+    state.votingBindingError = '';
+    renderVoting();
+    try {
+      const data = await request('/api/admin/voting/binding', { method: 'POST', body: {} });
+      if (session !== state.session) return;
+      if (typeof data.command !== 'string' || !data.command.startsWith('/绑定投票群 ') || !Number.isFinite(Date.parse(data.expiresAt))) throw new Error('绑定口令响应异常，请重新生成。');
+      state.votingBinding = { command: data.command, expiresAt: data.expiresAt };
+    } catch (error) {
+      if (session !== state.session) return;
+      if (authFailure(error)) return;
+      state.votingBindingError = error.message;
+      if (error.status === 409) loadVoting({ force: true });
+    } finally {
+      if (session === state.session) {
+        state.generatingBinding = false;
+        renderVoting();
+        if (state.votingBinding) { $('voting-binding-command').focus(); $('voting-binding-command').select(); }
+      }
+    }
   }
   function itemName(item) { return item.chineseSimplified || item.chineseTraditional || item.japanese || item.english || '未命名角色'; }
   function translationSource(item) {
@@ -496,7 +664,7 @@
   }
   function renderSavebar() {
     const changed = dirty();
-    $('settings-savebar').hidden = state.view === 'characters';
+    $('settings-savebar').hidden = !['events', 'shop'].includes(state.view);
     $('settings-savebar').classList.toggle('dirty', changed);
     $('settings-savebar').classList.toggle('conflict', state.conflict);
     $('settings-save-state').textContent = state.saving ? '正在发布…' : state.loadingSettings ? '正在载入配置…' : state.conflict ? '服务器已有更新 · 草稿已保留' : changed ? '有未发布的修改' : state.draft ? '当前配置已载入' : '配置暂时不可用';
@@ -678,6 +846,13 @@
   $('character-search').addEventListener('input', (event) => { state.search = event.target.value; renderCharacters(); });
   $('missing-translations').addEventListener('change', (event) => { state.missingTranslations = event.target.checked; renderCharacters(); });
   $('retry-characters').addEventListener('click', () => loadItems());
+  $('refresh-voting').addEventListener('click', () => loadVoting());
+  $('voting-month').addEventListener('change', () => {
+    state.votingMonth = $('voting-month').value === state.voting?.currentMonth ? '' : $('voting-month').value;
+    state.votingError = '';
+    loadVoting({ force: true });
+  });
+  $('generate-voting-binding').addEventListener('click', generateVotingBinding);
   $('translation-form').addEventListener('submit', (event) => { event.preventDefault(); saveTranslation(); });
   $('restore-translation').addEventListener('click', () => saveTranslation(true));
   $('close-translation-dialog').addEventListener('click', closeTranslationEditor);
@@ -712,7 +887,11 @@
       event.preventDefault(); event.returnValue = '';
     }
   });
-  function refreshVisible() { if (state.unlocked && document.visibilityState !== 'hidden') loadItems(); }
+  function refreshVisible() {
+    if (!state.unlocked || document.visibilityState === 'hidden') return;
+    loadItems();
+    if (state.view === 'voting') loadVoting();
+  }
   setInterval(refreshVisible, 5000);
   window.addEventListener('focus', refreshVisible);
   document.addEventListener('visibilitychange', refreshVisible);

@@ -7,7 +7,8 @@
     "start": "node server.js",
     "test:inventory": "node --test tests/inventory.test.js",
     "test:translations": "node --test tests/character-translations.test.js tests/character-translations-integration.test.js",
-    "test:qq": "node --test tests/bot-commands.test.js tests/bot-settings.test.js tests/bot-admin.test.js tests/bot-images.test.js tests/bot-integration.test.js tests/qq-bot.test.js tests/english-game.test.js tests/english-integration.test.js tests/english-play.test.js",
+    "test:qq": "node --test tests/bot-commands.test.js tests/bot-settings.test.js tests/bot-admin.test.js tests/bot-images.test.js tests/bot-integration.test.js tests/qq-bot.test.js tests/english-game.test.js tests/english-integration.test.js tests/english-play.test.js tests/voting.test.js tests/voting-service.test.js tests/voting-integration.test.js",
+    "test:voting": "node --test tests/voting.test.js tests/voting-service.test.js tests/voting-integration.test.js",
     "test:english": "node --test tests/english-game.test.js tests/english-integration.test.js tests/english-play.test.js",
     "english:play": "node scripts/english-play.js",
     "qq:preview": "node scripts/qq-preview.js"

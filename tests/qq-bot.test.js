@@ -13,6 +13,29 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const picture = { type: 'image', buffer: png, filename: 'characters.png' };
 const textReply = { type: 'text', content: '淘宝店铺：https://shop418316752.taobao.com/' };
 
+test('定时公告使用主动群文本接口，不携带被动消息ID，并拒绝无效目标和超长文字', async () => {
+  const calls = [];
+  const client = createQqClient({
+    appId, appSecret,
+    fetchImpl: async (url, options) => {
+      calls.push({ url, headers: options.headers, body: JSON.parse(options.body) });
+      return mockResponse(url.endsWith('/app/getAppAccessToken')
+        ? { access_token: 'announcement-token', expires_in: 7200 } : { id: 'announcement-id' });
+    },
+  });
+  for (const value of [{ target: '', content: '公告' }, { target: 'group', content: '' },
+    { target: 'group', content: '字'.repeat(601) }]) {
+    await assert.rejects(client.sendGroupMessage(value), /无效/);
+  }
+  assert.equal(calls.length, 0);
+  const result = await client.sendGroupMessage({ target: 'group/openid', content: '投票开始啦！' });
+  assert.equal(result.id, 'announcement-id');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].url, 'https://api.bot.qq.com/v2/groups/group%2Fopenid/messages');
+  assert.deepEqual(calls[1].body, { msg_type: 0, content: '投票开始啦！' });
+  assert.equal(calls[1].headers.Authorization, 'QQBot announcement-token');
+});
+
 function mockResponse(data, status = 200) {
   return { ok: status >= 200 && status < 300, status, json: async () => data };
 }
@@ -432,7 +455,7 @@ test('图文发送中途失败时错误提示使用下一个序号，不与已�
   }
 });
 
-test('群聊和私聊只传房间与消息上下文，业务修改副本不会改变回复目标和消息 ID', async (t) => {
+test('群聊和私聊传递房间、消息与用户身份，业务修改副本不会改变回复目标和消息 ID', async (t) => {
   const received = [];
   const f = await fixture(t, {
     handleCommand: async (text, context) => {
@@ -452,8 +475,8 @@ test('群聊和私聊只传房间与消息上下文，业务修改副本不会�
   await f.post(JSON.stringify(privateMessage));
   await f.router.whenIdle();
   assert.deepEqual(received, [
-    { text: '/御守角色', context: { kind: 'group', target: 'group-openid', messageId: 'message-1' } },
-    { text: '/猜马娘', context: { kind: 'c2c', target: 'private-user', messageId: 'private-message' } },
+    { text: '/御守角色', context: { kind: 'group', target: 'group-openid', messageId: 'message-1', userId: 'group-member' } },
+    { text: '/猜马娘', context: { kind: 'c2c', target: 'private-user', messageId: 'private-message', userId: 'private-user' } },
   ]);
   const replies = f.calls.filter((call) => call.url.endsWith('/messages'));
   assert.equal(replies[0].url, 'https://api.bot.qq.com/v2/groups/group-openid/messages');

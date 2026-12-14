@@ -33,6 +33,7 @@
         <button class="nav-item active" data-view="characters" aria-current="page">角色管理 <small id="nav-character-count">—</small></button>
         <button class="nav-item" data-view="events">出摊计划 <small id="nav-event-count">—</small></button>
         <button class="nav-item" data-view="shop">店铺设置</button>
+        <button class="nav-item" data-view="voting">御守投票</button>
       </nav>
       <div class="sidebar-bottom">
         <div class="bot-state"><span id="bot-status-dot" class="status-dot"></span><span id="bot-status-text">读取接入配置…</span></div>
@@ -71,6 +72,35 @@
       <section id="view-shop" class="view" aria-labelledby="shop-title" hidden>
         <header class="section-heading"><div><h1 id="shop-title">店铺设置</h1><p>设置“/淘宝店铺”查询返回的链接。</p></div><span class="command-label">/淘宝店铺</span></header>
         <div class="shop-grid"><div class="panel shop-form"><h2>淘宝店铺链接</h2><p class="muted">机器人收到“/淘宝店铺”后，会回复这个地址。</p><label for="shop-url">店铺地址</label><input id="shop-url" type="url" maxlength="2048" placeholder="https://shop…taobao.com/" autocomplete="off" disabled /><p id="shop-url-error" class="field-error" hidden></p><p class="field-hint">请填写完整的 HTTPS 链接。</p><a id="open-shop" class="text-link" target="_blank" rel="noopener" aria-disabled="true">打开店铺检查 </a></div><div class="panel shop-preview"><h2>回复预览</h2><div class="chat-reply"><div><p id="shop-preview-url">尚未填写店铺链接</p></div></div><p class="field-hint">预览仅供确认链接，保存并发布后生效。</p></div></div>
+      </section>
+      <section id="view-voting" class="view" aria-labelledby="voting-title" hidden>
+        <header class="section-heading"><div><h1 id="voting-title">御守投票</h1><p>每月 1 日 00:00 开始，2 日 00:00 截止，均为北京时间。</p></div><span class="command-label">/投票 马娘名字</span></header>
+        <div class="panel voting-connection">
+          <div class="voting-connection-heading"><h2>投票群 · 790740680</h2><span id="voting-group-status" class="voting-status">正在读取…</span></div>
+          <p id="voting-group-description" class="muted">首次使用时，需要在目标群内绑定机器人。</p>
+          <p class="field-hint">群主需在 QQ 的群机器人设置中开启“机器人主动在群聊内发言”，以接收每月投票公告。</p>
+          <button id="generate-voting-binding" type="button" class="button secondary small" disabled>生成绑定口令</button>
+          <div id="voting-binding" class="voting-binding" hidden>
+            <p>请在群 <strong>790740680</strong> 内 @机器人，发送以下完整口令：</p>
+            <input id="voting-binding-command" aria-label="投票群绑定口令" readonly autocomplete="off" spellcheck="false" />
+            <p id="voting-binding-expiry" class="field-hint"></p>
+          </div>
+          <p id="voting-binding-error" class="field-error" role="alert" hidden></p>
+        </div>
+        <div class="voting-toolbar"><div class="voting-month-field"><label for="voting-month">查看月份</label><select id="voting-month" disabled><option value="">正在加载…</option></select></div><button id="refresh-voting" type="button" class="button secondary small">刷新结果</button></div>
+        <p id="voting-load-error" class="field-error voting-load-error" role="alert" hidden></p>
+        <div id="voting-summary" class="stats-grid voting-summary" aria-live="polite">
+          <div class="stat-card"><span>参与人数</span><strong id="voting-total">—</strong></div>
+          <div class="stat-card"><span>获得投票的马娘</span><strong id="voting-candidates">—</strong></div>
+          <span id="voting-period-status" class="voting-status">正在读取…</span>
+        </div>
+        <p id="voting-period" class="voting-period"></p>
+        <div id="voting-results-panel" class="panel" aria-busy="false">
+          <table id="voting-results" class="voting-table" hidden><caption id="voting-results-caption">投票排名</caption><thead><tr><th scope="col">排名</th><th scope="col">马娘</th><th scope="col">票数</th></tr></thead><tbody id="voting-results-body"></tbody></table>
+          <div id="voting-empty" class="empty-inline"><strong id="voting-empty-title">正在读取投票结果…</strong><p id="voting-empty-description">可以查看当月与以往月份的投票情况。</p></div>
+        </div>
+        <div class="voting-footer"><p id="voting-announcement" class="section-tip">正在读取公告发送状态…</p><span id="voting-sync" class="section-tip" role="status">正在加载…</span></div>
+        <p class="section-tip">每人每月一票，截止前可重新发送改投。支持角色清单中的完整中文、日文或英文名。</p>
       </section>
       <div id="settings-savebar" class="savebar" hidden><div class="savebar-message"><span class="save-indicator"></span><div><strong id="settings-save-state">配置已载入</strong><p id="settings-save-detail">出摊计划与店铺设置会一起发布。</p></div></div><div class="savebar-actions"><button id="reload-settings" class="button secondary small">重新载入</button><button id="publish-settings" class="button primary small" disabled>保存并发布</button></div></div>
 

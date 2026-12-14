@@ -10,7 +10,9 @@ const { createBotSettingsStore } = require('./bot-settings');
 const { createCommandHandler } = require('./bot-commands');
 const { createEnglishGame, isEnglishGameCommand } = require('./english-game');
 const { renderPngAsync } = require('./bot-images');
-const { createQqBotRouter } = require('./qq-bot');
+const { createQqBotRouter, createQqClient } = require('./qq-bot');
+const { createVotingStore, isVotingCommand } = require('./voting');
+const { createVotingService } = require('./voting-service');
 
 const PORT = process.env.PORT || 3000;
 const PASSWORD = process.env.PASSWORD || '12345678';
@@ -54,6 +56,20 @@ let charIds = new Set(characters.map((c) => c.id));
 function translatedCharacters() {
   return characters.map((character) => characterTranslations
     ? characterTranslations.apply(character) : resolveCharacterTranslation(character));
+}
+let voting;
+let votingService;
+try {
+  voting = createVotingStore({ file: path.join(DATA_DIR, 'voting.json'), getCharacters: translatedCharacters });
+  const client = createQqClient({
+    appId: (process.env.QQ_BOT_APP_ID || '').trim(), appSecret: process.env.QQ_BOT_APP_SECRET || '',
+  });
+  votingService = createVotingService({
+    store: voting, enabled: process.env.QQ_BOT_ENABLED === 'true',
+    sendAnnouncement: (announcement) => client.sendGroupMessage(announcement),
+  });
+} catch {
+  console.error('❌ 御守投票数据不可用，请检查数据文件或备份');
 }
 let englishGame;
 try {
@@ -108,10 +124,14 @@ function checkPassword(req) {
 function botSettingsPayload() {
   return {
     ...botSettings.snapshot(),
-    bot: {
-      enabled: process.env.QQ_BOT_ENABLED === 'true',
-      configured: Boolean((process.env.QQ_BOT_APP_ID || '').trim() && process.env.QQ_BOT_APP_SECRET),
-    },
+    bot: botConnectionStatus(),
+  };
+}
+
+function botConnectionStatus() {
+  return {
+    enabled: process.env.QQ_BOT_ENABLED === 'true',
+    configured: Boolean((process.env.QQ_BOT_APP_ID || '').trim() && process.env.QQ_BOT_APP_SECRET),
   };
 }
 
@@ -181,6 +201,11 @@ app.use('/api/qq', createQqBotRouter({
       if (!englishGame) return { type: 'text', content: '英文名挑战数据暂时不可用，请联系管理员检查。' };
       return englishGame.handle(command, context);
     },
+    handleVoting: (command, context) => {
+      if (!isVotingCommand(command) && !/^\/绑定投票群(?:\s|$)/u.test(command)) return null;
+      if (!votingService) return { type: 'text', content: '御守投票数据暂时不可用，请联系管理员检查。' };
+      return votingService.handleBinding(command, context) || voting.handle(command, context);
+    },
     renderImage: (svg) => renderPngAsync(svg, {
       ...(process.env.QQ_BOT_FONT_PATH ? { fontFiles: [process.env.QQ_BOT_FONT_PATH] } : {}),
     }),
@@ -193,6 +218,24 @@ app.use('/api/admin', (req, res, next) => {
 }, express.json({ limit: '256kb' }));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
+
+app.get('/api/admin/voting', (req, res) => {
+  if (!votingService) return res.status(503).json({ error: '投票数据损坏或无法读取，请检查数据文件或从备份恢复' });
+  try {
+    res.json({ ...voting.snapshot({ month: req.query.month }), bot: botConnectionStatus() });
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.status ? error.message : '投票结果暂时无法读取' });
+  }
+});
+
+app.post('/api/admin/voting/binding', (req, res) => {
+  if (!votingService) return res.status(503).json({ error: '投票数据不可用，请检查数据文件或从备份恢复' });
+  try {
+    res.json(votingService.createBinding());
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.status ? error.message : '绑定口令生成失败，请稍后重试' });
+  }
+});
 
 app.get('/api/admin/bot', (req, res) => {
   if (botSettingsError) return res.status(503).json({ error: '机器人管理数据损坏或无法读取，请检查数据文件或从备份恢复' });
@@ -316,4 +359,5 @@ app.listen(PORT, () => {
   console.log(`✅ URA守札社 running at http://localhost:${PORT}`);
   scheduleDailyRefresh();
   taobaoSync.start();
+  votingService?.start();
 });

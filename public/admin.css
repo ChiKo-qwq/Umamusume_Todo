@@ -10,3 +10,48 @@
 /* Character translation controls. */
 .list-toolbar{flex-wrap:wrap}.translation-filter{display:flex;align-items:center;gap:7px;margin:0;font-size:12px;white-space:nowrap}.translation-filter input[type=checkbox]{margin:0}.translation-filter small{color:#777;margin-left:3px;font-size:11px}.character-name{min-width:0}.character-name strong{overflow-wrap:anywhere}.character-translation{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:5px}.translation-source{font-size:10px;color:#777}.translation-source.manual{color:#37713c}.translation-source.traditional,.translation-source.missing{color:#83651a}.edit-translation{padding:0;border:0;background:none;text-decoration:underline;font-size:11px;color:#555}.translation-reference{display:grid;grid-template-columns:76px minmax(0,1fr);gap:8px 12px;margin:0 0 20px;font-size:12px}.translation-reference dt{color:#777}.translation-reference dd{margin:0;overflow-wrap:anywhere}.translation-dialog .dialog-actions{flex-wrap:wrap}.translation-dialog #restore-translation{margin-right:auto}.translation-dialog #translation-loading{margin-bottom:14px}.translation-dialog .dialog-note{text-align:left}
 @media(max-width:700px){.translation-filter{font-size:11px}.character-translation{gap:8px}.translation-reference{grid-template-columns:68px minmax(0,1fr);gap:8px 10px}.translation-dialog .dialog-actions{gap:7px}.translation-dialog .dialog-actions .button{font-size:12px;padding:7px 10px}.translation-dialog #restore-translation{margin-right:0}.translation-dialog #cancel-translation{margin-left:auto}}
+
+/* Monthly omamori voting. */
+.voting-connection{padding:17px;margin-bottom:20px}
+.voting-connection-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+.voting-connection-heading h2{font-size:15px;margin:0}
+.voting-connection>.muted{font-size:12px;margin:0 0 8px}
+.voting-connection>.field-hint{font-size:11px;margin:0 0 13px}
+.voting-status{font-size:11px;color:#666;background:#f1f1f1;border-radius:3px;padding:2px 7px;white-space:nowrap}
+.voting-status.open{background:#e7f2e7;color:#37713c}
+.voting-binding{border-top:1px solid #eee;margin-top:15px;padding-top:13px}
+.voting-binding>p{font-size:12px;margin:0 0 9px}
+.voting-binding input{max-width:580px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;background:#fafafa}
+.voting-binding>.field-hint{font-size:11px;margin:8px 0 0}
+.voting-toolbar{display:flex;align-items:flex-end;gap:12px;margin:0 0 18px}
+.voting-month-field{width:210px;max-width:100%}
+.voting-month-field label{font-size:12px}
+.voting-month-field select{height:34px;font-size:12px}
+.voting-summary{margin-bottom:9px}
+.voting-period{font-size:12px;color:#777;margin:0 0 15px}
+.voting-load-error{margin:0 0 15px}
+.voting-table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
+.voting-table caption{text-align:left;font-size:13px;font-weight:500;padding:12px 16px;border-bottom:1px solid #ddd}
+.voting-table th{text-align:left;font-size:12px;font-weight:400;color:#666;background:#f7f7f7}
+.voting-table th,.voting-table td{padding:10px 16px;border-bottom:1px solid #eee}
+.voting-table tbody tr:last-child td{border-bottom:0}
+.voting-table th:first-child{width:75px}
+.voting-table th:last-child{width:85px;text-align:right}
+.voting-rank{color:#777;font-variant-numeric:tabular-nums}
+.voting-character{overflow-wrap:anywhere}
+.voting-count{text-align:right;font-weight:500;font-variant-numeric:tabular-nums}
+.voting-footer{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.voting-footer .section-tip{margin-top:10px}
+@media(max-width:700px){
+  .navigation{flex-wrap:wrap}
+  .nav-item{white-space:nowrap;min-width:70px}
+  .voting-connection{padding:13px;margin-bottom:17px}
+  .voting-connection-heading h2{font-size:14px}
+  .voting-period{font-size:11px;line-height:1.8}
+  .voting-table caption,.voting-table th,.voting-table td{padding:10px 12px}
+  .voting-table th:first-child{width:57px}
+  .voting-table th:last-child{width:65px}
+  .voting-footer{gap:0}
+  .voting-footer>span{width:100%}
+}
+@media(max-width:400px){.navigation{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -1,10 +1,11 @@
 const { SHOP_REPLY_PREFIX } = require('./bot-constants');
 const ABOUT_REPLY = 'bot作者：Chiko1020060912\nbot所属社团：URA守札社790740680\nURA守札社是2026年6月创建的年轻社团，主推制品为御守，目标是补全所有马娘，\n欢迎大家扩列&加入社团群！';
 
-function createCommandHandler({ getItems, getConfig, now = () => new Date(), renderImage, handleGame } = {}) {
+function createCommandHandler({ getItems, getConfig, now = () => new Date(), renderImage, handleGame, handleVoting } = {}) {
   if (typeof getItems !== 'function' || typeof getConfig !== 'function' || typeof now !== 'function' ||
       (renderImage !== undefined && typeof renderImage !== 'function') ||
-      (handleGame !== undefined && typeof handleGame !== 'function')) {
+      (handleGame !== undefined && typeof handleGame !== 'function') ||
+      (handleVoting !== undefined && typeof handleVoting !== 'function')) {
     throw new TypeError('QQ 查询需要提供角色与配置读取函数');
   }
 
@@ -13,6 +14,10 @@ function createCommandHandler({ getItems, getConfig, now = () => new Date(), ren
     const command = text.normalize('NFKC').trim();
     if (command === '/关于bot') return { type: 'text', content: ABOUT_REPLY };
     if (!['/御守角色', '/出摊计划', '/淘宝店铺'].includes(command)) {
+      if (handleVoting) {
+        const result = await handleVoting(command, context);
+        if (result !== null && result !== undefined) return result;
+      }
       return handleGame ? handleGame(command, context) : null;
     }
 
