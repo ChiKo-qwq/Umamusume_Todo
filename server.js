@@ -18,6 +18,7 @@ const PORT = process.env.PORT || 3000;
 const PASSWORD = process.env.PASSWORD || '12345678';
 
 const CHARACTERS_FILE = path.join(__dirname, 'characters.json');
+const CHARACTERS_SEED = path.join(__dirname, 'characters-seed.json');
 const CSV_FILE = path.join(__dirname, process.env.CSV_PATH || 'umamusume_characters.csv');
 const DATA_DIR = path.join(__dirname, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'state.json');
@@ -43,12 +44,25 @@ try {
 
 const STATUSES = ['none', 'doing', 'done'];
 
+function validateRoster(list) {
+  if (!Array.isArray(list) || !list.length) throw new Error('角色名单为空或不是数组');
+  const ids = new Set();
+  for (const character of list) {
+    if (typeof character?.id !== 'string' || !character.id.trim() || ids.has(character.id) ||
+        typeof character.english !== 'string' || !character.english.trim()) {
+      throw new Error('角色缺少名称、ID 或 ID 重复');
+    }
+    ids.add(character.id);
+  }
+  return list;
+}
+
 function loadCharacters() {
   try {
-    return JSON.parse(fs.readFileSync(CHARACTERS_FILE, 'utf8'));
-  } catch (err) {
-    console.error('无法读取 characters.json，使用空列表：', err.message);
-    return [];
+    return validateRoster(JSON.parse(fs.readFileSync(CHARACTERS_FILE, 'utf8')));
+  } catch (error) {
+    console.error('角色名单不可用，改用随版本提供的基础名单：', error.message);
+    return validateRoster(JSON.parse(fs.readFileSync(CHARACTERS_SEED, 'utf8')));
   }
 }
 let characters = loadCharacters();
@@ -143,17 +157,15 @@ async function refresh() {
   refreshing = true;
   console.log('🔄 开始刷新角色数据…');
   try {
-    const chars = await scrapeCharacters();
-    fs.writeFileSync(CHARACTERS_FILE, JSON.stringify(chars, null, 2));
-    fs.writeFileSync(CSV_FILE, charactersToCsv(chars));
+    const chars = validateRoster(await scrapeCharacters());
+    // 先完整写入临时文件，再替换；下次启动不会读到只写了一半的名单。
+    fs.writeFileSync(CHARACTERS_FILE + '.tmp', JSON.stringify(chars, null, 2));
+    fs.writeFileSync(CSV_FILE + '.tmp', charactersToCsv(chars));
+    fs.renameSync(CSV_FILE + '.tmp', CSV_FILE);
+    fs.renameSync(CHARACTERS_FILE + '.tmp', CHARACTERS_FILE);
 
     characters = chars;
     charIds = new Set(chars.map((c) => c.id));
-
-    for (const id of Object.keys(state.status)) {
-      if (!charIds.has(id)) delete state.status[id];
-    }
-    save();
 
     console.log(`✅ 刷新完成：${chars.length} 个角色，已更新 characters.json 与 ${path.basename(CSV_FILE)}`);
   } catch (err) {

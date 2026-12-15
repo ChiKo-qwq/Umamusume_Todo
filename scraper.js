@@ -10,21 +10,18 @@ const UA = 'Mozilla/5.0 (UmamusumeTodoScraper/1.0; daily-refresh)';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function fetchText(url, { retries = 5 } = {}) {
+async function fetchText(url, { retries = 5, fetchImpl = globalThis.fetch, retryDelay = sleep } = {}) {
+  if (!Number.isSafeInteger(retries) || retries < 1) throw new TypeError('抓取重试次数必须为正整数');
   let lastErr;
   for (let attempt = 0; attempt < retries; attempt++) {
     try {
-      const res = await fetch(url, { headers: { 'User-Agent': UA } });
-      // biligame 会限流（429/514），5xx 也退避重试
-      if (res.status === 429 || res.status === 514 || res.status >= 500) {
-        await sleep(2000 + attempt * 2000);
-        continue;
-      }
+      const res = await fetchImpl(url, { headers: { 'User-Agent': UA } });
       if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
       return await res.text();
     } catch (err) {
-      lastErr = err;
-      await sleep(2000 + attempt * 2000);
+      lastErr = err instanceof Error ? err : new Error(`抓取失败：${url}`, { cause: err });
+      // biligame 的限流（429/514）、5xx 和网络错误均退避重试；最终失败必须保留错误原因。
+      if (attempt + 1 < retries) await retryDelay(2000 + attempt * 2000);
     }
   }
   throw lastErr;
@@ -48,13 +45,22 @@ async function mapLimit(items, limit, fn) {
 // ---------- umamusu.wiki ----------
 function getUmamusumeLinks(html) {
   const $ = cheerio.load(html);
-  const section = $('#Umamusume').parent().next();
+  const heading = $('#Umamusume').first().closest('h2');
+  if (!heading.length) return [];
+  // MediaWiki 新版把 id 放到 h2 并包在 .mw-heading 内；简介段落也可能位于卡片之前。
+  // 只读取 Umamusume 标题至下一同级标题之间的卡片，避免混入 Supporting 等其他分类。
+  const boundary = heading.parent().is('.mw-heading') ? heading.parent() : heading;
+  const section = boundary.nextUntil('h2, .mw-heading2');
   const links = [];
+  const seen = new Set();
   section.find('.name-box a').each((_, el) => {
     const a = $(el);
-    const name = a.attr('title') || a.text().trim();
+    const name = (a.attr('title') || a.text()).trim();
     const href = a.attr('href');
-    if (href) links.push({ name, href });
+    if (name && href && !seen.has(href)) {
+      seen.add(href);
+      links.push({ name, href });
+    }
   });
   return links;
 }
@@ -124,6 +130,7 @@ async function scrapeCharacters() {
   // 1. umamusu.wiki 基础数据（英/日/繁中）
   const listHtml = await fetchText(LIST_URL);
   const links = getUmamusumeLinks(listHtml);
+  if (!links.length) throw new Error('umamusu.wiki 角色列表为空，请检查来源页面或抓取规则');
   const scraped = await mapLimit(links, 4, async ({ name, href }) => {
     const url = href.startsWith('http') ? href : BASE + href;
     const data = parseCharacterPage(await fetchText(url));
@@ -186,6 +193,7 @@ module.exports = {
   scrapeCharacters,
   charactersToCsv,
   // 以下仅供测试/调试
+  fetchText,
   getUmamusumeLinks,
   parseCharacterPage,
   getBiliBaseChars,
